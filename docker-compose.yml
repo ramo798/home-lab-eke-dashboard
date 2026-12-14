@@ -1,0 +1,32 @@
+# Phase 1 defines the `db` service (DuckDB quack server). Phase 2 collectors
+# (piyolog-collector, sensor-ingest) and Phase 3 `kindle-web` attach to the
+# same `home-lab-net` network with `depends_on: { db: { condition:
+# service_healthy } }`.
+
+services:
+  db:
+    build: ./db
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DUCKDB_PATH: /data/warehouse.duckdb
+      QUACK_PORT: ${QUACK_PORT:-9494}
+      QUACK_TOKEN: ${QUACK_TOKEN}
+    volumes:
+      - ./data:/data
+    # Loopback-only publish for local debugging; other containers reach the
+    # server over the home-lab-net network via `quack:db:<port>`.
+    ports:
+      - "127.0.0.1:${QUACK_PORT:-9494}:${QUACK_PORT:-9494}"
+    healthcheck:
+      test: ["CMD", "python", "/app/healthcheck.py"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - home-lab-net
+
+networks:
+  home-lab-net:
+    driver: bridge

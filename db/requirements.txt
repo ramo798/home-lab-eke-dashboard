@@ -1,0 +1,3 @@
+# Pin the DuckDB version so the pre-built `quack` extension (installed at
+# docker build time) always matches the extension ABI.
+duckdb==2.0.1
