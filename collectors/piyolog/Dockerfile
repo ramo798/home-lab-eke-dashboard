@@ -1,4 +1,3 @@
-# ピヨログデータフィード収集コレクター (docs/design/02-collector-piyolog.md)
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -18,6 +17,5 @@ RUN python -c "import duckdb; con = duckdb.connect(); con.execute('INSTALL quack
 COPY src/ ./src/
 COPY tests/ ./tests/
 
-# 通常はコレクターの常駐ループを起動する。
 # テストはコマンドを上書きして実行: docker run --rm piyolog-collector python -m pytest tests -q
 CMD ["python", "-u", "-m", "piyolog_collector.main"]

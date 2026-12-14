@@ -20,6 +20,5 @@ if str(SRC_DIR) not in sys.path:
 
 @pytest.fixture(autouse=True)
 def _quiet_httpx_logging():
-    """httpx/httpcore の INFO ログを抑制し、シークレットを含む URL ログが出ないようにする。"""
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)

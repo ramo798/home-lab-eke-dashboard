@@ -57,11 +57,6 @@ OK_PAYLOAD = {
 }
 
 
-# ---------------------------------------------------------------------------
-# 正常系
-# ---------------------------------------------------------------------------
-
-
 def test_fetch_feed_returns_payload():
     config = make_config()
     client = make_client(lambda request: ok_response(OK_PAYLOAD))
@@ -79,11 +74,6 @@ def test_fetch_feed_empty_records_is_valid():
     fetcher = PiyologFetcher(config, client=client)
 
     assert fetcher.fetch_feed() == {"schema_version": 1, "records": []}
-
-
-# ---------------------------------------------------------------------------
-# リトライ（指数バックオフ、ネットワークエラー/5xx 対象）
-# ---------------------------------------------------------------------------
 
 
 def test_retries_on_5xx_then_succeeds():
@@ -187,11 +177,6 @@ def test_non_json_success_response_raises_parse_error():
         fetcher.fetch_feed()
 
 
-# ---------------------------------------------------------------------------
-# 受け入れ基準 3: シークレットが露出しないこと
-# ---------------------------------------------------------------------------
-
-
 def _assert_no_secret(text: str) -> None:
     assert SECRET not in text
     assert FEED_URL not in text
@@ -237,7 +222,6 @@ def test_network_error_message_and_logs_never_leak_secret(caplog):
 
     _assert_no_secret(str(excinfo.value))
     _assert_no_secret(caplog.text)
-    # シークレット部分はマスク済み表現に置き換わっている
     assert "***" in str(excinfo.value)
 
 
@@ -258,7 +242,6 @@ def test_retry_logging_never_leaks_secret(caplog):
 
     assert len(attempts) == 4
     _assert_no_secret(caplog.text)
-    # リトライログ自体は出力されている
     assert "fetch attempt 1/4 failed" in caplog.text
 
 
@@ -280,11 +263,6 @@ def test_successful_fetch_logs_no_secret(caplog):
     fetcher.fetch_feed()
 
     _assert_no_secret(caplog.text)
-
-
-# ---------------------------------------------------------------------------
-# mask_feed_url / scrub
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -338,7 +316,6 @@ def test_scrub_replaces_url_secret_and_token():
     assert SECRET not in scrubbed
     assert FEED_URL not in scrubbed
     assert "quack-token-1234" not in scrubbed
-    # URL はマスク済み表現に、シークレット・トークンは *** に置換される
     assert MASKED_URL in scrubbed
     assert scrubbed.count("***") >= 2
 
@@ -346,11 +323,6 @@ def test_scrub_replaces_url_secret_and_token():
 def test_scrub_handles_empty_text():
     config = make_config()
     assert config.scrub("") == ""
-
-
-# ---------------------------------------------------------------------------
-# config: 環境変数の読み込み
-# ---------------------------------------------------------------------------
 
 
 def test_config_defaults():
@@ -401,7 +373,6 @@ def test_config_invalid_feed_url_does_not_echo_value():
         CollectorConfig.from_env({"PIYOLOG_FEED_URL": "not a url at all", "QUACK_TOKEN": "t"})
     assert "valid http(s) URL" in str(excinfo.value)
 
-    # シークレットを含む URL でも、非 http(s) スキームなら値を反映せず弾く
     secret_url = "ftp://feed.piyolog.com/v1/feed/24h/ab12/" + SECRET
 
     with pytest.raises(ConfigError) as ftp_error:

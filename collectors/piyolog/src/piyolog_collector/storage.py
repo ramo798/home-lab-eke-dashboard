@@ -44,12 +44,11 @@ CREATE TABLE IF NOT EXISTS {table} (
     event_type    VARCHAR NOT NULL,           -- Formula, BreastFeeding, Sleep, WakeUp, Pee, Poop, Weight 等
     numeric_value DOUBLE,                     -- ミルク量(ml)や体重など数値がある場合
     unit          VARCHAR,                    -- ml, min, g 等
-    memo          VARCHAR,                    -- メモがある場合
+    memo          VARCHAR,
     raw_json      JSON NOT NULL,              -- 元の record JSON 全体
     fetched_at    TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
 )"""
 
-#: event_id をキーにした冪等 UPSERT（複数行 VALUES を埋め込む）
 UPSERT_SQL = """\
 INSERT INTO {table} (
     event_id, recorded_at, event_type, numeric_value, unit, memo, raw_json, fetched_at
@@ -74,10 +73,6 @@ class UpsertResult:
     inserted: int
     updated: int
 
-    @property
-    def total(self) -> int:
-        return self.inserted + self.updated
-
 
 def _escape_sql_string(value: str) -> str:
     """SQL 文字列リテラルへのエスケープ。
@@ -98,7 +93,7 @@ def _sql_literal(value: object) -> str:
         未知の型は埋め込まない（``TypeError``）。
 
     - ``None`` → ``NULL``
-    - ``str``  → ``'...``（シングルクォート二重化のみ）
+    - ``str``  → ``'...'``（シングルクォート二重化のみ）
     - ``datetime`` → ISO 8601 文字列リテラル（TIMESTAMPTZ へ暗黙キャスト）
     - ``int`` / ``float`` → 10 進表現
     """
@@ -116,7 +111,6 @@ def _sql_literal(value: object) -> str:
 
 
 def _chunked(seq: Sequence, size: int) -> Iterable[Sequence]:
-    """シーケンスを ``size`` 件ごとに分割する。"""
     for start in range(0, len(seq), size):
         yield seq[start : start + size]
 
@@ -129,14 +123,12 @@ def connect_quack(config: CollectorConfig) -> duckdb.DuckDBPyConnection:
             # イメージビルド時に事前インストール済みのはず（オフライン起動高速化）
             conn.execute("LOAD quack")
         except duckdb.Error:
-            # ローカル実行など未インストール環境向けのフォールバック
             conn.execute("INSTALL quack")
             conn.execute("LOAD quack")
 
         uri = f"quack:{config.quack_host}:{config.quack_port}"
         options = ["TYPE quack", f"TOKEN {_escape_sql_string(config.quack_token)}"]
         if config.quack_disable_ssl is not None:
-            # 未設定なら quack のデフォルト（localhost は HTTP、それ以外は HTTPS）に従う
             options.append(f"DISABLE_SSL {'true' if config.quack_disable_ssl else 'false'}")
         attach = f"ATTACH {_escape_sql_string(uri)} AS remote ({', '.join(options)})"
         try:
@@ -171,9 +163,7 @@ class PiyologStorage:
         self._table = table
         self._scrub = scrub
 
-    # ------------------------------------------------------------------
     def ensure_table(self) -> None:
-        """``piyolog_events`` が存在しなければ作成する（冪等）。"""
         try:
             self._conn.execute(PIYOLOG_EVENTS_DDL.format(table=self._table))
         except duckdb.Error as exc:
@@ -236,11 +226,9 @@ class PiyologStorage:
         except duckdb.Error as exc:
             logger.warning("error while closing storage connection: %s: %s", type(exc).__name__, exc)
 
-    # ------------------------------------------------------------------
     def _build_upsert_statement(
         self, chunk: Sequence[PiyologEvent], fetched_at: datetime
     ) -> str:
-        """1 チャンク分の複数行 ``INSERT ... ON CONFLICT`` 文を組み立てる。"""
         rows = []
         for event in chunk:
             rows.append(
@@ -262,7 +250,6 @@ class PiyologStorage:
         return UPSERT_SQL.format(table=self._table, values=", ".join(rows))
 
     def _count_existing(self, event_ids: Sequence[str]) -> int:
-        """バッチ内の event_id のうち、既にテーブルへ存在する件数を数える。"""
         total = 0
         for chunk in _chunked(event_ids, UPSERT_CHUNK_SIZE):
             literals = ", ".join(_sql_literal(event_id) for event_id in chunk)

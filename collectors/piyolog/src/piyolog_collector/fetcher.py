@@ -2,7 +2,7 @@
 
 - ``httpx`` を使用し、タイムアウト 30 秒
 - ネットワークエラー / 5xx は指数バックオフ＋ジッター付きで最大 3 回リトライ
-- **セキュリティ要件**: ``PIYOLOG_FEED_URL`` のシークレット部分がログ・例外に
+- セキュリティ要件として、``PIYOLOG_FEED_URL`` のシークレット部分がログ・例外に
   絶対に出ないよう、例外はすべてシークレットを含まない自前のメッセージに
   置き換えて送出する（httpx 例外の文字列表現は URL 全文を含みうるため、
   使う場合も ``config.scrub()`` を通す）
@@ -23,7 +23,6 @@ from piyolog_collector.parser import FeedParseError
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
-#: ネットワークエラー/5xx の最大リトライ回数（初回試行とは別に 3 回）
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_BACKOFF_BASE_SECONDS = 2.0
 #: バックオフ待機に加えるジッターの最大割合（ぴよログ公式仕様の推奨に従う）
@@ -76,7 +75,6 @@ class PiyologFetcher:
         if self._owns_client:
             self._client.close()
 
-    # ------------------------------------------------------------------
     def fetch_feed(self) -> dict:
         """フィードを取得して JSON オブジェクト（dict）を返す。
 
@@ -112,10 +110,8 @@ class PiyologFetcher:
                 ) from None
             self._retry_later(attempt, attempts, message)
 
-        # ループは必ず return/raise で抜けるため、ここには到達しない
         raise FeedFetchError(self._config.scrub("fetch loop exited unexpectedly"))
 
-    # ------------------------------------------------------------------
     def _decode_json(self, response: httpx.Response) -> dict:
         try:
             payload = response.json()

@@ -19,9 +19,7 @@ from piyolog_collector.parser import (
     parse_record,
 )
 
-# ---------------------------------------------------------------------------
-# モック JSON（公式ドキュメントのレスポンス例 + Sleep/WakeUp/未知フィールド）
-# ---------------------------------------------------------------------------
+# モック JSON は公式ドキュメントのレスポンス例 + Sleep/WakeUp/未知フィールドで構成
 
 FORMULA_RECORD = {
     "event_id": "8a5c46f0886826fe92e729e9fedf9126",
@@ -86,11 +84,6 @@ FEED_PAYLOAD = {
 }
 
 
-# ---------------------------------------------------------------------------
-# parse_record: 各タイプの正規化
-# ---------------------------------------------------------------------------
-
-
 def test_parse_formula_record():
     event = parse_record(FORMULA_RECORD)
     assert event.event_id == "8a5c46f0886826fe92e729e9fedf9126"
@@ -99,18 +92,15 @@ def test_parse_formula_record():
     assert event.numeric_value == 60.0
     assert event.unit == "ml"
     assert event.memo == "Finished the bottle."
-    # raw_json は入力 record を丸ごと保持する
     assert json.loads(event.raw_json) == FORMULA_RECORD
 
 
 def test_parse_breastfeeding_record():
     event = parse_record(BREASTFEEDING_RECORD)
     assert event.event_type == "BreastFeeding"
-    # value は ml、授乳時間 (leftTime/rightTime) のような未知カラムは無視される
     assert event.numeric_value == 80.0
     assert event.unit == "ml"
     assert event.memo is None
-    # ただし raw_json には last/leftTime/rightTime が保持される
     assert json.loads(event.raw_json) == BREASTFEEDING_RECORD
 
 
@@ -120,7 +110,6 @@ def test_parse_poop_record():
     assert event.numeric_value is None
     assert event.unit is None
     assert event.memo is None
-    # details（量・かたさ・色）は raw_json に保持される
     assert json.loads(event.raw_json) == POOP_RECORD
     assert json.loads(event.raw_json)["details"]["color"] == "yellow"
 
@@ -153,14 +142,8 @@ def test_raw_json_keeps_non_ascii_as_is():
     record = dict(FORMULA_RECORD, memo="ミルク を 60ml 飲みました🍼")
     event = parse_record(record)
     assert event.memo == "ミルク を 60ml 飲みました🍼"
-    # ensure_ascii=False なので日本語がそのまま保持される
     assert "ミルク" in event.raw_json
     assert json.loads(event.raw_json) == record
-
-
-# ---------------------------------------------------------------------------
-# parse_record: value / memo / datetime のバリエーション
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -204,7 +187,6 @@ def test_extract_value_rejects_non_finite_numbers():
 def test_memo_variants():
     base = {"event_id": "m-1", "datetime": "2026-11-02T10:35:00.000Z", "type": "Memo"}
     assert parse_record(dict(base, memo="hello")).memo == "hello"
-    # memo が文字列でなければ None
     assert parse_record(dict(base, memo=123)).memo is None
     assert parse_record(dict(base, memo=None)).memo is None
     assert parse_record(base).memo is None
@@ -228,11 +210,6 @@ def test_datetime_parsing(datetime_raw, expected):
     assert event.recorded_at.tzinfo is not None
 
 
-# ---------------------------------------------------------------------------
-# parse_record: 必須項目の検証
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "record",
     [
@@ -252,11 +229,6 @@ def test_parse_record_rejects_malformed_records(record):
         parse_record(record)
 
 
-# ---------------------------------------------------------------------------
-# parse_feed_payload: フィード全体の検証
-# ---------------------------------------------------------------------------
-
-
 def test_parse_feed_payload_all_types():
     events = parse_feed_payload(FEED_PAYLOAD)
     assert [event.event_type for event in events] == [
@@ -267,7 +239,6 @@ def test_parse_feed_payload_all_types():
         "WakeUp",
         "FutureRecord",
     ]
-    # 並び順が維持される
     assert [event.event_id for event in events] == [r["event_id"] for r in FEED_PAYLOAD["records"]]
 
 

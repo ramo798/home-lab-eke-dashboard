@@ -12,7 +12,7 @@ import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import List, Mapping, Optional, Tuple, Union
+from typing import List, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +75,6 @@ def _extract_value(value: object) -> Tuple[Optional[float], Optional[str]]:
             return None, unit
         if isinstance(inner, (int, float)):
             number = float(inner)
-            # JSON の NaN/Infinity のような非有限値は数値として扱わない
             if not math.isfinite(number):
                 return None, unit
             return number, unit

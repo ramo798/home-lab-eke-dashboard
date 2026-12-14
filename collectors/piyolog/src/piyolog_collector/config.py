@@ -2,7 +2,7 @@
 
 設計書 02 §3.1 の環境変数を読み込む。重要なセキュリティ要件として、
 ``PIYOLOG_FEED_URL`` は URL 自体にシークレットが含まれるため
-(:RFC: ``https://feed.piyolog.com/v1/feed/{period}/{feed_id}/{secret}``)、
+（``https://feed.piyolog.com/v1/feed/{period}/{feed_id}/{secret}`` 形式）、
 本モジュールはログ・例外メッセージに出してよい「マスク済み URL」と
 任意の文字列からシークレットを除去する ``scrub()`` を提供する。
 """
@@ -14,10 +14,7 @@ from dataclasses import dataclass
 from typing import Mapping, Optional
 from urllib.parse import urlsplit
 
-#: マスク済み断片を表す文字列
 MASK = "***"
-
-#: マスクに失敗した/無効な URL を表すプレースホルダー
 INVALID_URL_PLACEHOLDER = "<invalid PIYOLOG_FEED_URL>"
 
 DEFAULT_QUACK_HOST = "db"
@@ -46,7 +43,6 @@ def parse_bool(raw: Optional[str], *, name: str = "boolean flag") -> bool:
 
 
 def _last_non_empty_index(segments: list[str]) -> int:
-    """パスセグメント列の中で、空でない最後の要素のインデックスを返す。"""
     for index in range(len(segments) - 1, -1, -1):
         if segments[index]:
             return index
@@ -72,7 +68,7 @@ def mask_feed_url(url: str) -> str:
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return INVALID_URL_PLACEHOLDER
 
-    netloc = parts.netloc.rsplit("@", 1)[-1]  # userinfo があれば除去
+    netloc = parts.netloc.rsplit("@", 1)[-1]
     segments = parts.path.split("/")
     last = _last_non_empty_index(segments)
     if last >= 0:
@@ -95,12 +91,8 @@ class CollectorConfig:
     # それ以外は HTTPS）に従う。True/False は明示的に指定する。
     quack_disable_ssl: Optional[bool]
 
-    # ------------------------------------------------------------------
-    # シークレットの取り扱い
-    # ------------------------------------------------------------------
     @property
     def masked_feed_url(self) -> str:
-        """ログ出力用にシークレットをマスクしたフィード URL。"""
         return mask_feed_url(self.feed_url)
 
     @property
@@ -118,24 +110,20 @@ class CollectorConfig:
 
         例外メッセージやログに出す前に必ず通す。httpx 等の例外は URL 全文を
         メッセージに含むことがあるため、それらの値が折り返し露出しないための
-        最終防護線として機能する。
+        最終防護線として機能する。URL 全文の置換を最初に行うのは、マスク済み
+        表現（クエリ・userinfo 落としを含む）を断片置換だけでは再現できない
+        ため。
         """
         if not text:
             return text
-        # 1) URL 全文をマスク済み表現に置換（先にやらないと部分的置換で形跡が残る）
         text = text.replace(self.feed_url, self.masked_feed_url)
-        # 2) 残ったシークレット断片を隠す
         secret = self.feed_secret
         if secret:
             text = text.replace(secret, MASK)
-        # 3) quack 認証トークンも対象外に出さない
         if self.quack_token:
             text = text.replace(self.quack_token, MASK)
         return text
 
-    # ------------------------------------------------------------------
-    # 構築
-    # ------------------------------------------------------------------
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "CollectorConfig":
         """環境変数から設定を構築する（テスト用に ``env`` を差し替え可能）。"""

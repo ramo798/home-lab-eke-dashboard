@@ -18,8 +18,8 @@ import sys
 import threading
 
 from piyolog_collector.config import CollectorConfig, ConfigError
-from piyolog_collector.fetcher import FeedFetchError, PiyologFetcher
-from piyolog_collector.parser import FeedParseError, parse_feed_payload
+from piyolog_collector.fetcher import PiyologFetcher
+from piyolog_collector.parser import parse_feed_payload
 from piyolog_collector.storage import PiyologStorage, StorageError, connect_quack
 
 logger = logging.getLogger("piyolog_collector")
@@ -48,16 +48,10 @@ class Collector:
         self._fetcher = PiyologFetcher(config)
         self._storage: PiyologStorage | None = None
 
-    # ------------------------------------------------------------------
-    # シグナルハンドリング（スリープを即座に中断する）
-    # ------------------------------------------------------------------
     def request_stop(self, signum=None, frame=None) -> None:
         logger.info("stop requested (signal=%s)", signum)
         self._stop_event.set()
 
-    # ------------------------------------------------------------------
-    # ストレージ接続の遅延確立と復旧
-    # ------------------------------------------------------------------
     def _get_storage(self) -> PiyologStorage:
         if self._storage is None:
             conn = connect_quack(self._config)
@@ -74,7 +68,6 @@ class Collector:
             finally:
                 self._storage = None
 
-    # ------------------------------------------------------------------
     def run_cycle(self) -> None:
         """1 回分の取得・保存。失敗時は例外を送出する（呼び出し側で処理）。"""
         payload = self._fetcher.fetch_feed()
@@ -83,7 +76,6 @@ class Collector:
         try:
             result = storage.upsert_events(events)
         except StorageError:
-            # 接続が壊れている可能性があるので破棄し、次サイクルで再接続する
             self._drop_storage()
             raise
         logger.info(
@@ -109,7 +101,6 @@ class Collector:
             try:
                 self.run_cycle()
             except Exception as exc:
-                # 1 サイクルの失敗でクラッシュさせず、次回インターバルでリトライ
                 logger.error(
                     "cycle failed; will retry next interval: %s", self._sanitize_exception(exc)
                 )
@@ -128,14 +119,9 @@ class Collector:
         except Exception as exc:  # close 失敗は握りつぶして終了を優先
             logger.warning("error while closing fetcher: %s", self._sanitize_exception(exc))
 
-    # ------------------------------------------------------------------
     def _sanitize_exception(self, exc: Exception) -> str:
         """例外をログに出せる文字列にする（シークレットの最終防護線）。"""
         return self._config.scrub(f"{type(exc).__name__}: {exc}")
-
-    @property
-    def stop_event(self) -> threading.Event:
-        return self._stop_event
 
 
 def main() -> int:
@@ -154,7 +140,6 @@ def main() -> int:
         config.poll_interval_seconds,
         config.run_once,
     )
-    # URL 全文は絶対にログに出せないため、マスク済み表現のみ出力する
     logger.info("fetching piyolog data feed: %s", config.masked_feed_url)
     if config.poll_interval_seconds < RECOMMENDED_MIN_INTERVAL_SECONDS:
         logger.warning(
