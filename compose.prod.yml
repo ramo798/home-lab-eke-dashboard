@@ -1,0 +1,16 @@
+# デプロイ先（Proxmox LXC）用の compose override。
+# イメージは手元で linux/amd64 向けにビルドし、docker save/load で投入済みの
+# 前提。サーバ上ではビルドも pull も行わない。
+#
+# 使い方:
+#   DEPLOY_TAG=$(git rev-parse --short HEAD) \
+#     docker compose -f docker-compose.yml -f compose.prod.yml up -d --no-build
+
+services:
+  db:
+    image: eke-dashboard/db:${DEPLOY_TAG:-latest}
+    pull_policy: never
+
+  piyolog-collector:
+    image: eke-dashboard/piyolog:${DEPLOY_TAG:-latest}
+    pull_policy: never
