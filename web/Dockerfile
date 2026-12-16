@@ -36,6 +36,7 @@ RUN apt-get update \
         fontconfig \
         fonts-noto-cjk \
         libasound2 \
+        libatk-bridge2.0-0 \
         libatk1.0-0 \
         libatspi2.0-0 \
         libatomic1 \
