@@ -86,3 +86,20 @@ home-lab-eke-dashboard/
   - HTML → 画像生成パイプラインと配信エンドポイントの実装
 - [ ] **Phase 4: 運用・自動起動 (`infra` / `docker-compose.yml`)**
   - Proxmox LXC 上での Docker Compose 運用・ログ・バックアップ整備
+
+## Kindle 側デプロイ
+
+脱獄済み Kindle Paperwhite を USB 接続（USB ドライブモード）して、手元の Mac から:
+
+```sh
+./kindle/deploy.sh
+```
+
+- 開始: Kindle のライブラリに出る「Eke Dashboard」をタップ
+- 停止: 電源ボタンを押す（または scriptlet を再タップ）
+- ログ: `/mnt/us/eke-dashboard/dashboard.log`（USB マウント時は `/Volumes/Kindle/eke-dashboard/dashboard.log`）
+
+注意:
+
+- サーバ IP `192.168.0.244` は DHCP なので、ルータで DHCP 固定割り当てを推奨。変わったら `DASHBOARD_URL="http://<新IP>:8080/dashboard.png" ./kindle/deploy.sh` で再デプロイ
+- 端末が固まったら電源ボタンを約 40 秒長押しで再起動

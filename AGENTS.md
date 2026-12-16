@@ -47,3 +47,29 @@ SSH パイプで転送して `docker load` → `docker compose up` する。
   - `ssh -i ~/.ssh/github root@lxc-data-service.tailfa0d5.ts.net 'docker logs --tail 50 -f eke-dashboard-piyolog-collector-1'`
   - `ssh -i ~/.ssh/github root@lxc-data-service.tailfa0d5.ts.net 'docker logs --tail 50 eke-dashboard-db-1'`
 - `.env` やトークンを含む値をコミット・ログ出力しない。
+
+## Kindle 側デプロイ
+
+脱獄済み Kindle Paperwhite 側のクライアント (`kindle/`) は、USB マウントした Kindle にコピーするだけでデプロイできる。
+
+```sh
+./kindle/deploy.sh
+```
+
+### 仕組み
+
+1. `kindle/eke-dashboard/` を `/Volumes/Kindle/eke-dashboard/` へコピー（`DASHBOARD_URL` / `REFRESH_SECONDS` 環境変数で config.sh を上書き可）
+2. ライブラリに出る scriptlet `kindle/documents/EkeDashboard.sh` を `/Volumes/Kindle/documents/` へコピー
+3. LF 行末に正規化し、AppleDouble (`._*`) を除去
+
+### 操作
+
+- 開始: Kindle のライブラリで「Eke Dashboard」をタップ。サーバの `dashboard.png` を定期取得して全画面表示する
+- 停止: 電源ボタンを押す（スクリーンセーバーへ戻る）。または scriptlet を再度タップ（トグル動作）
+- ログ: デバイス上の `/mnt/us/eke-dashboard/dashboard.log`（USB マウント時は `/Volumes/Kindle/eke-dashboard/dashboard.log`）
+
+### 注意点
+
+- サーバの IP `192.168.0.244` は DHCP 割り当て。変わると届かなくなるので **ルータで DHCP 固定割り当て（reservation）を推奨**。変わった場合は `DASHBOARD_URL=... ./kindle/deploy.sh` で再デプロイ
+- フリーズ等で操作不能になった場合は、電源ボタンを約 40 秒長押しで強制再起動
+- `KINDLE_VOLUME` でマウント先を上書き可（デフォルト `/Volumes/Kindle`）、`EJECT=1` でデプロイ後に自動イジェクト
