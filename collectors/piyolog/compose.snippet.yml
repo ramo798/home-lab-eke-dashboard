@@ -13,9 +13,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - ./data/piyolog-raw:/raw
     networks:
       - home-lab-net
     environment:
+      PIYOLOG_RAW_DIR: /raw
       # quack クライアントの既定は「localhost 宛 = HTTP / それ以外 = HTTPS」。
       # 実測では db サーバ（設計書 01 の quack_serve を 0.0.0.0 バインドした
       # 既定構成）は自己署名 HTTPS になり、クライアントは証明書検証で失敗する。

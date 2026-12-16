@@ -20,6 +20,7 @@ import threading
 from piyolog_collector.config import CollectorConfig, ConfigError
 from piyolog_collector.fetcher import PiyologFetcher
 from piyolog_collector.parser import parse_feed_payload
+from piyolog_collector.raw_store import RawFeedArchive
 from piyolog_collector.storage import PiyologStorage, StorageError, connect_quack
 
 logger = logging.getLogger("piyolog_collector")
@@ -46,6 +47,7 @@ class Collector:
         self._config = config
         self._stop_event = threading.Event()
         self._fetcher = PiyologFetcher(config)
+        self._raw_archive = RawFeedArchive(config.raw_dir)
         self._storage: PiyologStorage | None = None
 
     def request_stop(self, signum=None, frame=None) -> None:
@@ -70,8 +72,12 @@ class Collector:
 
     def run_cycle(self) -> None:
         """1 回分の取得・保存。失敗時は例外を送出する（呼び出し側で処理）。"""
-        payload = self._fetcher.fetch_feed()
-        events = parse_feed_payload(payload)
+        fetched = self._fetcher.fetch_feed_with_raw()
+        raw_path = self._raw_archive.save(fetched.raw_body)
+        logger.info(
+            "saved raw feed response: %s (%d bytes)", raw_path, len(fetched.raw_body)
+        )
+        events = parse_feed_payload(fetched.payload)
         storage = self._get_storage()
         try:
             result = storage.upsert_events(events)
@@ -134,11 +140,12 @@ def main() -> int:
         return 2
 
     logger.info(
-        "piyolog-collector starting: quack=%s:%d poll_interval=%ss run_once=%s",
+        "piyolog-collector starting: quack=%s:%d poll_interval=%ss run_once=%s raw_dir=%s",
         config.quack_host,
         config.quack_port,
         config.poll_interval_seconds,
         config.run_once,
+        config.raw_dir,
     )
     logger.info("fetching piyolog data feed: %s", config.masked_feed_url)
     if config.poll_interval_seconds < RECOMMENDED_MIN_INTERVAL_SECONDS:

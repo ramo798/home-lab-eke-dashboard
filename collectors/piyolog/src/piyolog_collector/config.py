@@ -20,6 +20,7 @@ INVALID_URL_PLACEHOLDER = "<invalid PIYOLOG_FEED_URL>"
 DEFAULT_QUACK_HOST = "db"
 DEFAULT_QUACK_PORT = 9494
 DEFAULT_POLL_INTERVAL_SECONDS = 300.0
+DEFAULT_RAW_DIR = "/raw"
 
 
 class ConfigError(Exception):
@@ -87,6 +88,8 @@ class CollectorConfig:
     quack_token: str
     poll_interval_seconds: float
     run_once: bool
+    # API レスポンス全体の生データ保存先（コンテナではマウント先ディレクトリ）
+    raw_dir: str
     # None のとき quack クライアントのデフォルト挙動（localhost は HTTP、
     # それ以外は HTTPS）に従う。True/False は明示的に指定する。
     quack_disable_ssl: Optional[bool]
@@ -173,6 +176,8 @@ class CollectorConfig:
 
         run_once = parse_bool(source.get("RUN_ONCE"), name="RUN_ONCE")
 
+        raw_dir = (source.get("PIYOLOG_RAW_DIR") or "").strip() or DEFAULT_RAW_DIR
+
         disable_ssl_raw = (source.get("QUACK_DISABLE_SSL") or "").strip()
         if not disable_ssl_raw:
             quack_disable_ssl = None
@@ -186,5 +191,6 @@ class CollectorConfig:
             quack_token=quack_token,
             poll_interval_seconds=poll_interval_seconds,
             run_once=run_once,
+            raw_dir=raw_dir,
             quack_disable_ssl=quack_disable_ssl,
         )

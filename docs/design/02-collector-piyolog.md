@@ -10,6 +10,7 @@
   - `collectors/piyolog/src/piyolog_collector/fetcher.py`
   - `collectors/piyolog/src/piyolog_collector/parser.py`
   - `collectors/piyolog/src/piyolog_collector/storage.py`
+  - `collectors/piyolog/src/piyolog_collector/raw_store.py`
   - `collectors/piyolog/src/piyolog_collector/main.py`
   - `collectors/piyolog/tests/test_parser.py`
   - `collectors/piyolog/tests/test_storage.py`
@@ -73,6 +74,7 @@
 | `QUACK_PORT` | 任意 | `9494` | DuckDB `quack` サーバポート |
 | `QUACK_TOKEN` | 必須 | - | `quack` 認証トークン |
 | `RUN_ONCE` | 任意 | `false` | `true` なら 1 回だけ実行して終了（デバッグ・手動実行用） |
+| `PIYOLOG_RAW_DIR` | 任意 | `/raw` | API レスポンス全体の生 JSON を保存するディレクトリ（Compose では `./data/piyolog-raw:/raw` をマウント） |
 
 ### 3.2 取得処理 (`fetcher.py`)
 - `httpx` を使用し、タイムアウト（例: 30 秒）と指数バックオフ付き簡易リトライ（最大 3 回、ネットワークエラー/5xx 対象）を実装する。
@@ -102,7 +104,12 @@
   - バッチ単位でトランザクション処理し、挿入/更新件数をログ出力する。
 - ローカルテスト用に、インメモリ DuckDB 接続を注入できるインターフェースにしておく（`quack` サーバなしでも `pytest` で UPSERT の冪等性を検証できるようにする）。
 
-### 3.5 メインループ (`main.py`)
+### 3.5 生データ保存 (`raw_store.py`)
+- 取得した HTTP レスポンスボディ（API レスポンス全体の生 JSON）を、パース前に `PIYOLOG_RAW_DIR` 配下へ 1 取得 1 ファイル（`<UTC取得時刻>.json`）で保存する。
+- トップレベルの `schema_version` / `generated_at` / `range` や、パースでスキップされる不正レコードも含めてそのまま残る。
+- 一時ファイルへ書いてから `os.replace` する（不完全ファイルを残さない）。
+
+### 3.6 メインループ (`main.py`)
 - 起動時に 1 回実行し、以降は `PIYOLOG_POLL_INTERVAL_SECONDS` ごとに繰り返す。
 - 1 回の取得・保存で失敗してもプロセス全体はクラッシュさせず、エラーログを出して次回インターバルでリトライする。
 - `SIGTERM` / `SIGINT` を受けたらスリープを即座に中断して正常終了する。
