@@ -1,0 +1,24 @@
+# piyolog-collector サービス定義（docs/design/02-collector-piyolog.md §4）。
+# ルートの docker-compose.yml は docs/design/01-db-and-compose.md 担当ブランチが
+# 並行開発中のため直接編集せず、本ファイルに切り出している。
+# db 側の docker-compose.yml が揃ったら services: 以下をルートへコピーし、
+# 本ファイルは削除する。home-lab-net ネットワークと db サービス
+# （healthcheck 付き）は設計書 01 側で定義される前提。
+
+services:
+  piyolog-collector:
+    build: ./collectors/piyolog
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - home-lab-net
+    environment:
+      # quack クライアントの既定は「localhost 宛 = HTTP / それ以外 = HTTPS」。
+      # 実測では db サーバ（設計書 01 の quack_serve を 0.0.0.0 バインドした
+      # 既定構成）は自己署名 HTTPS になり、クライアントは証明書検証で失敗する。
+      # 両端プレーン HTTP（サーバ disable_ssl + ここで "true"）が動作組合せ。
+      # 設計書 01 側の SSL 設計が確定したらこの値を見直す。
+      QUACK_DISABLE_SSL: "true"
