@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import random
 import time
+from dataclasses import dataclass
 from typing import Callable, Mapping, Optional
 
 import httpx
@@ -28,6 +29,14 @@ DEFAULT_BACKOFF_BASE_SECONDS = 2.0
 #: バックオフ待機に加えるジッターの最大割合（ぴよログ公式仕様の推奨に従う）
 BACKOFF_JITTER_FRACTION = 0.25
 DEFAULT_USER_AGENT = "home-lab-eke-dashboard/piyolog-collector"
+
+
+@dataclass(frozen=True)
+class FetchedFeed:
+    """取得成功したフィード。``raw_body`` は HTTP レスポンスボディそのもの。"""
+
+    payload: dict
+    raw_body: bytes
 
 
 class FeedFetchError(Exception):
@@ -81,6 +90,10 @@ class PiyologFetcher:
         ネットワークエラー/5xx はリトライし、それでも失敗した場合と
         4xx などのリトライ不能な場合は :class:`FeedFetchError` を送出する。
         """
+        return self.fetch_feed_with_raw().payload
+
+    def fetch_feed_with_raw(self) -> FetchedFeed:
+        """フィードを取得し、パース済み JSON と生のレスポンスボディを返す。"""
         attempts = self._max_retries + 1
         for attempt in range(1, attempts + 1):
             try:
@@ -96,7 +109,8 @@ class PiyologFetcher:
                 continue
 
             if response.status_code == 200:
-                return self._decode_json(response)
+                payload = self._decode_json(response)
+                return FetchedFeed(payload=payload, raw_body=response.content)
 
             error_code = self._extract_error_code(response)
             message = self._describe_status(response.status_code, error_code)

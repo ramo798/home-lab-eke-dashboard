@@ -68,6 +68,22 @@ def test_fetch_feed_returns_payload():
     fetcher.close()
 
 
+def test_fetch_feed_with_raw_returns_exact_response_bytes():
+    config = make_config()
+    raw = b'{"schema_version": 1, "generated_at": "2026-11-03T09:12:29.954Z", "records": []}'
+    client = make_client(lambda request: httpx.Response(200, content=raw))
+    fetcher = PiyologFetcher(config, client=client)
+
+    fetched = fetcher.fetch_feed_with_raw()
+
+    assert fetched.payload == {
+        "schema_version": 1,
+        "generated_at": "2026-11-03T09:12:29.954Z",
+        "records": [],
+    }
+    assert fetched.raw_body == raw
+
+
 def test_fetch_feed_empty_records_is_valid():
     config = make_config()
     client = make_client(lambda request: ok_response({"schema_version": 1, "records": []}))
@@ -333,6 +349,7 @@ def test_config_defaults():
     assert config.quack_token == "quack-token-1234"
     assert config.poll_interval_seconds == 300.0
     assert config.run_once is False
+    assert config.raw_dir == "/raw"
     assert config.quack_disable_ssl is None
 
 
@@ -344,6 +361,7 @@ def test_config_reads_optional_env():
             "RUN_ONCE": "true",
             "QUACK_HOST": "quack.internal",
             "QUACK_PORT": "9500",
+            "PIYOLOG_RAW_DIR": "/var/lib/piyolog-raw",
             "QUACK_DISABLE_SSL": "true",
         }
     )
@@ -352,6 +370,7 @@ def test_config_reads_optional_env():
     assert config.run_once is True
     assert config.quack_host == "quack.internal"
     assert config.quack_port == 9500
+    assert config.raw_dir == "/var/lib/piyolog-raw"
     assert config.quack_disable_ssl is True
 
 

@@ -27,6 +27,22 @@ services:
     networks:
       - home-lab-net
 
+  piyolog-collector:
+    build: ./collectors/piyolog
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PIYOLOG_RAW_DIR: /raw
+      QUACK_DISABLE_SSL: "true"
+    volumes:
+      # ピヨログ API のレスポンス全体（生 JSON）を時系列で保存する
+      - ./data/piyolog-raw:/raw
+    networks:
+      - home-lab-net
+
 networks:
   home-lab-net:
     driver: bridge
