@@ -30,6 +30,7 @@ fi
 REPO_PREFIX="eke-dashboard"
 DB_IMAGE="${REPO_PREFIX}/db:${TAG}"
 PIYOLOG_IMAGE="${REPO_PREFIX}/piyolog:${TAG}"
+WEB_IMAGE="${REPO_PREFIX}/web:${TAG}"
 
 SSH_OPTS=(-i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=15)
 ssh_remote() { ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" "$@"; }
@@ -44,6 +45,8 @@ docker buildx build --platform "$PLATFORM" --load \
   -t "$DB_IMAGE" "$ROOT/db"
 docker buildx build --platform "$PLATFORM" --load \
   -t "$PIYOLOG_IMAGE" "$ROOT/collectors/piyolog"
+docker buildx build --platform "$PLATFORM" --load \
+  -t "$WEB_IMAGE" "$ROOT/web"
 
 echo "==> prepare ${DEPLOY_HOST}:${DEPLOY_DIR}"
 ssh_remote "mkdir -p '$DEPLOY_DIR/data/piyolog-raw'"
@@ -61,7 +64,7 @@ else
 fi
 
 echo "==> transfer images via SSH pipe (docker save | gzip | ssh 'gunzip | docker load')"
-docker save "$DB_IMAGE" "$PIYOLOG_IMAGE" | gzip | \
+docker save "$DB_IMAGE" "$PIYOLOG_IMAGE" "$WEB_IMAGE" | gzip | \
   ssh_remote 'gunzip | docker load'
 
 echo "==> docker compose up"

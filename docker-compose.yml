@@ -43,6 +43,35 @@ services:
     networks:
       - home-lab-net
 
+  kindle-web:
+    build: ./web
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      QUACK_DISABLE_SSL: "true"
+      KINDLE_WIDTH: ${KINDLE_WIDTH:-1072}
+      KINDLE_HEIGHT: ${KINDLE_HEIGHT:-1448}
+      DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Tokyo}
+      RENDER_CACHE_SECONDS: ${RENDER_CACHE_SECONDS:-60}
+    # LAN 内の Kindle から取得できるよう公開する（認証なしの read-only 画像配信）
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - home-lab-net
+
 networks:
   home-lab-net:
     driver: bridge

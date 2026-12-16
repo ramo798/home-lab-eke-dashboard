@@ -60,7 +60,7 @@ home-lab-eke-dashboard/
 - デプロイ先: `root@lxc-data-service.tailfa0d5.ts.net` の `/srv/eke-dashboard`（`DEPLOY_HOST` / `DEPLOY_DIR` で上書き可）
 - SSH 鍵: `~/.ssh/github`（`SSH_KEY` で上書き可）
 - タグ: `git rev-parse --short HEAD`（未コミット変更があれば `-dirty` 付き）
-- 転送するもの: イメージ 2 つ、`docker-compose.yml`、`compose.prod.yml`、`.env`（`SYNC_ENV=0` で `.env` は転送しない）
+- 転送するもの: イメージ 3 つ、`docker-compose.yml`、`compose.prod.yml`、`.env`（`SYNC_ENV=0` で `.env` は転送しない）
 - `data/` は同期しない。既存データを移す場合のみ、コンテナ停止中に一度だけ手動でコピーする:
   `rsync -a -e "ssh -i ~/.ssh/github" ./data/ root@lxc-data-service.tailfa0d5.ts.net:/srv/eke-dashboard/data/`
 

@@ -14,3 +14,7 @@ services:
   piyolog-collector:
     image: eke-dashboard/piyolog:${DEPLOY_TAG:-latest}
     pull_policy: never
+
+  kindle-web:
+    image: eke-dashboard/web:${DEPLOY_TAG:-latest}
+    pull_policy: never

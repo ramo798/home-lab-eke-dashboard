@@ -1,0 +1,9 @@
+# Kindle Paperwhite 3 (脱獄済み) の cron 設定例。
+# 例: 5 分ごとにダッシュボード PNG を取得して e-ink 画面へ描画する。
+# 編集例: mntroot rw; vi /etc/crontab; mntroot ro
+# crond 起動例: /usr/sbin/crond -c /etc
+
+SHELL=/bin/sh
+PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/mnt/us/bin
+
+*/5 * * * * /mnt/us/dashboard/fetch-dashboard.sh >> /mnt/us/dashboard/fetch.log 2>&1
