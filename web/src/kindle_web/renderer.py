@@ -1,53 +1,59 @@
-"""HTML テンプレート → Chromium headless screenshot → 8-bit グレースケール PNG。
+"""Pillow 直接描画による 8-bit グレースケール PNG レンダラーと HTML プレビュー。
 
-Jinja2 で e-ink 向け HTML を生成し、Chromium headless shell の CLI で
-``KINDLE_WIDTH × KINDLE_HEIGHT`` にレンダリングし、Pillow で ``L`` モード
-（8-bit グレースケール）PNG に変換する。Playwright の Node ドライバを
-同梱せず、headless shell を直接起動することで実行イメージを小さく保つ。
+Chromium を使わず Pillow (``ImageDraw``) で ``KINDLE_WIDTH × KINDLE_HEIGHT`` の
+8-bit グレースケール (``L`` モード) PNG を直接生成する。ブラウザ確認用の
+``/preview`` 向けに Jinja2 による HTML レンダリングも併せて提供する。
 """
 
 from __future__ import annotations
 
-import glob
 import io
-import logging
+import math
 import os
-import shutil
-import subprocess
-import tempfile
+from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
-from kindle_web.dashboard import DashboardData
+from kindle_web.dashboard import DashboardData, TimelineRow
 
-logger = logging.getLogger(__name__)
+BASE_WIDTH = 1072
+BASE_HEIGHT = 1448
+
+#: グレースケール色定義（0=黒, 255=白）
+COLOR_BLACK = 0
+COLOR_DARK = 17  # #111
+COLOR_TEXT_SUB = 34  # #222
+COLOR_MUTED = 51  # #333
+COLOR_BORDER_ROW = 138  # #8a8a8a
+COLOR_SLEEP_BG = 217  # #d9d9d9
+COLOR_ROW_ALT = 241  # #f1f1f1
+COLOR_DIAPER_BG = 245  # #f5f5f5
+COLOR_WHITE = 255
+
+_REGULAR_FONT_CANDIDATES = (
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansJP-Regular.otf",
+    "/usr/share/fonts/truetype/noto/NotoSansJP-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+)
+
+_BOLD_FONT_CANDIDATES = (
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansJP-Bold.otf",
+    "/usr/share/fonts/truetype/noto/NotoSansJP-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W7.ttc",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc",
+)
 
 
 class RendererError(Exception):
     """HTML/PNG レンダリングに失敗した。"""
-
-
-#: 2 vCPU / 2GB RAM の LXC でも動くよう最小限の Chromium オプション
-HEADLESS_SHELL_ARGS = (
-    "--no-sandbox",
-    "--disable-dev-shm-usage",
-    "--disable-gpu",
-    "--disable-extensions",
-    "--disable-background-networking",
-    "--disable-default-apps",
-    "--disable-sync",
-    "--disable-translate",
-    "--metrics-recording-only",
-    "--mute-audio",
-    "--no-first-run",
-    "--hide-scrollbars",
-    "--force-device-scale-factor=1",
-)
-SCREENSHOT_TIMEOUT_SECONDS = 30
-VIRTUAL_TIME_BUDGET_MS = 5000
 
 
 def default_templates_dir() -> Path:
@@ -55,94 +61,731 @@ def default_templates_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "templates"
 
 
-def find_headless_shell() -> str:
-    """``chrome-headless-shell`` 実行ファイルのパスを返す。"""
-    configured = os.environ.get("CHROME_HEADLESS_SHELL", "").strip()
+def _find_font_path(env_var: str, candidates: tuple[str, ...]) -> Path:
+    configured = os.environ.get(env_var, "").strip()
     if configured:
-        if Path(configured).is_file():
-            return configured
-        raise RendererError(f"CHROME_HEADLESS_SHELL does not exist: {configured}")
+        path = Path(configured)
+        if path.is_file():
+            return path
+        raise RendererError(f"{env_var} does not exist: {configured}")
 
-    found = shutil.which("chrome-headless-shell")
-    if found:
-        return found
-
-    matches = sorted(
-        glob.glob("/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell")
-    )
-    if matches:
-        return matches[-1]
+    for candidate in candidates:
+        path = Path(candidate)
+        if path.is_file():
+            return path
 
     raise RendererError(
-        "chrome-headless-shell not found; set CHROME_HEADLESS_SHELL or install the headless shell"
+        f"no usable font found for {env_var}; install fonts-noto-cjk or set {env_var}"
     )
 
 
-def _error_tail(text: str, limit: int = 500) -> str:
-    compact = " ".join(text.split())
-    return compact[-limit:]
-
-
-def screenshot_html(html: str, width: int, height: int) -> bytes:
-    """HTML を Chromium headless shell で ``width × height`` に描画し PNG バイト列を返す。"""
-    shell = find_headless_shell()
-    with tempfile.TemporaryDirectory(prefix="kindle-web-render-") as tmp_dir:
-        html_path = Path(tmp_dir) / "dashboard.html"
-        png_path = Path(tmp_dir) / "screenshot.png"
-        html_path.write_text(html, encoding="utf-8")
-
-        command = [
-            shell,
-            *HEADLESS_SHELL_ARGS,
-            f"--window-size={width},{height}",
-            f"--virtual-time-budget={VIRTUAL_TIME_BUDGET_MS}",
-            f"--screenshot={png_path}",
-            html_path.as_uri(),
-        ]
+@lru_cache(maxsize=16)
+def _select_ttc_index(font_path: str) -> int:
+    """TTC フォントから日本語（JP）向けフェイス index を選ぶ。"""
+    if not font_path.lower().endswith(".ttc"):
+        return 0
+    for index in range(8):
         try:
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=SCREENSHOT_TIMEOUT_SECONDS,
-                check=False,
+            font = ImageFont.truetype(font_path, size=16, index=index)
+        except OSError:
+            break
+        family = " ".join(part for part in font.getname() if part)
+        if "JP" in family or "Hiragino" in family or "ヒラギノ" in family:
+            return index
+    return 0
+
+
+@lru_cache(maxsize=128)
+def _load_font(font_path: str, size: int) -> ImageFont.FreeTypeFont:
+    index = _select_ttc_index(font_path)
+    return ImageFont.truetype(font_path, size=max(1, size), index=index)
+
+
+def _truncate_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    max_width: float,
+) -> str:
+    """``max_width`` を超える文字列を末尾 ``…`` で省略する。"""
+    if not text or max_width <= 0:
+        return ""
+    if draw.textlength(text, font=font) <= max_width:
+        return text
+    ellipsis = "…"
+    if draw.textlength(ellipsis, font=font) > max_width:
+        return ""
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if draw.textlength(text[:mid] + ellipsis, font=font) <= max_width:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low] + ellipsis
+
+
+def _wrap_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    max_width: float,
+) -> list[str]:
+    """``max_width`` で文字列を折り返す（日本語対応の文字単位折り返し）。"""
+    if not text:
+        return []
+    lines: list[str] = []
+    for paragraph in text.splitlines() or [""]:
+        if not paragraph:
+            lines.append("")
+            continue
+        current = ""
+        for ch in paragraph:
+            candidate = current + ch
+            if current and draw.textlength(candidate, font=font) > max_width:
+                lines.append(current)
+                current = ch
+            else:
+                current = candidate
+        if current:
+            lines.append(current)
+    return lines
+
+
+def _rounded_rect_perimeter_points(
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    radius: float,
+    arc_steps: int = 8,
+) -> list[tuple[float, float]]:
+    """角丸矩形の輪郭に沿った頂点列を時計回りに生成する。"""
+    r = max(0.0, min(radius, (x1 - x0) / 2.0, (y1 - y0) / 2.0))
+    if r <= 0:
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+
+    pts: list[tuple[float, float]] = []
+    corners = (
+        (x1 - r, y0 + r, -math.pi / 2, 0.0),  # 右上
+        (x1 - r, y1 - r, 0.0, math.pi / 2),  # 右下
+        (x0 + r, y1 - r, math.pi / 2, math.pi),  # 左下
+        (x0 + r, y0 + r, math.pi, 3 * math.pi / 2),  # 左上
+    )
+    for cx, cy, start_ang, end_ang in corners:
+        for i in range(arc_steps + 1):
+            ang = start_ang + (end_ang - start_ang) * (i / arc_steps)
+            pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    pts.append(pts[0])
+    return pts
+
+
+def _draw_patterned_polyline(
+    draw: ImageDraw.ImageDraw,
+    points: list[tuple[float, float]],
+    *,
+    dash_len: float,
+    gap_len: float,
+    fill: int,
+    width: int,
+) -> None:
+    """ポリラインを破線・点線パターンで描画する。"""
+    pattern = dash_len + gap_len
+    if pattern <= 0:
+        return
+    dist_along = 0.0
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        seg_len = math.hypot(bx - ax, by - ay)
+        if seg_len <= 1e-6:
+            continue
+        pos = 0.0
+        while pos < seg_len - 1e-6:
+            phase = (dist_along + pos) % pattern
+            if phase >= pattern - 1e-9:
+                phase = 0.0
+            if phase < dash_len:
+                step = min(dash_len - phase, seg_len - pos)
+                t0 = pos / seg_len
+                t1 = (pos + step) / seg_len
+                draw.line(
+                    (
+                        ax + (bx - ax) * t0,
+                        ay + (by - ay) * t0,
+                        ax + (bx - ax) * t1,
+                        ay + (by - ay) * t1,
+                    ),
+                    fill=fill,
+                    width=width,
+                )
+            else:
+                step = min(pattern - phase, seg_len - pos)
+            if step <= 1e-9:
+                break
+            pos += step
+        dist_along += seg_len
+
+
+def _draw_dotted_polyline(
+    draw: ImageDraw.ImageDraw,
+    points: list[tuple[float, float]],
+    *,
+    spacing: float,
+    dot_radius: float,
+    fill: int,
+) -> None:
+    """ポリラインに沿って一定間隔で点を描画する。"""
+    if spacing <= 0:
+        return
+    dist_along = 0.0
+    next_dot = 0.0
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        seg_len = math.hypot(bx - ax, by - ay)
+        if seg_len <= 1e-6:
+            continue
+        while next_dot <= dist_along + seg_len + 1e-6:
+            t = max(0.0, min(1.0, (next_dot - dist_along) / seg_len))
+            px = ax + (bx - ax) * t
+            py = ay + (by - ay) * t
+            draw.ellipse(
+                (px - dot_radius, py - dot_radius, px + dot_radius, py + dot_radius),
+                fill=fill,
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise RendererError(
-                f"chromium screenshot failed: {type(exc).__name__}: {exc}"
-            ) from None
-
-        if result.returncode != 0:
-            detail = _error_tail(result.stderr)
-            raise RendererError(
-                f"chromium screenshot failed (exit {result.returncode}): {detail}"
-            )
-        try:
-            png_bytes = png_path.read_bytes()
-        except OSError as exc:
-            raise RendererError(
-                f"chromium screenshot produced no file: {type(exc).__name__}: {exc}"
-            ) from None
-
-    if not png_bytes:
-        raise RendererError("chromium screenshot produced an empty png")
-    return png_bytes
+            next_dot += spacing
+        dist_along += seg_len
 
 
-def to_grayscale_png(png_bytes: bytes, width: int, height: int) -> bytes:
-    """PNG バイト列を指定サイズの 8-bit グレースケール PNG へ変換する。"""
+def _draw_badge_box(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[float, float, float, float],
+    *,
+    radius: float,
+    fill: int,
+    border_width: int,
+    border_style: str,
+    scale: float,
+) -> None:
+    """実線・点線・破線の角丸バッジ枠を描画する。"""
+    if border_style == "solid":
+        draw.rounded_rectangle(
+            box,
+            radius=radius,
+            fill=fill,
+            outline=COLOR_BLACK if border_width > 0 else None,
+            width=border_width,
+        )
+        return
+
+    draw.rounded_rectangle(box, radius=radius, fill=fill)
+    inset = border_width / 2.0
+    pts = _rounded_rect_perimeter_points(
+        box[0] + inset,
+        box[1] + inset,
+        box[2] - inset,
+        box[3] - inset,
+        max(0.0, radius - inset),
+    )
+    if border_style == "dotted":
+        _draw_dotted_polyline(
+            draw,
+            pts,
+            spacing=max(3.5, 4.8 * scale),
+            dot_radius=max(0.9, border_width * 0.5),
+            fill=COLOR_BLACK,
+        )
+        return
+
+    dash_len = max(4.0, 8.0 * scale)
+    gap_len = max(3.0, 5.0 * scale)
+    _draw_patterned_polyline(
+        draw,
+        pts,
+        dash_len=dash_len,
+        gap_len=gap_len,
+        fill=COLOR_BLACK,
+        width=max(1, border_width),
+    )
+
+
+class _FontPack:
+    """Regular / Bold フォントをサイズ別にキャッシュして提供する。"""
+
+    def __init__(self, regular_path: Path, bold_path: Path, scale: float) -> None:
+        self._regular = str(regular_path)
+        self._bold = str(bold_path)
+        self._scale = scale
+
+    def regular(self, px: float) -> ImageFont.FreeTypeFont:
+        return _load_font(self._regular, max(8, round(px * self._scale)))
+
+    def bold(self, px: float) -> ImageFont.FreeTypeFont:
+        return _load_font(self._bold, max(8, round(px * self._scale)))
+
+
+def _draw_header(
+    draw: ImageDraw.ImageDraw,
+    data: DashboardData,
+    fonts: _FontPack,
+    *,
+    x0: float,
+    x1: float,
+    y0: float,
+    s: float,
+) -> float:
+    """ヘッダを描画し、下端の Y 座標を返す。"""
+    f_label = fonts.bold(17)
+    f_time = fonts.bold(32)
+    f_tz = fonts.bold(15)
+
+    # 右側（最終更新・時刻・タイムゾーン）
+    y_right = y0
+    draw.text((x1, y_right), "最終更新", font=f_label, fill=COLOR_TEXT_SUB, anchor="ra")
+    y_right += round(20 * s)
+    draw.text((x1, y_right), data.updated_label, font=f_time, fill=COLOR_BLACK, anchor="ra")
+    y_right += round(35 * s)
+    draw.text((x1, y_right), data.display_tz, font=f_tz, fill=COLOR_MUTED, anchor="ra")
+    right_bottom = y_right + round(18 * s)
+
+    # 左側（日付＋曜日、下揃え）
+    f_date = fonts.bold(44)
+    f_weekday = fonts.bold(30)
+    baseline_y = right_bottom - round(6 * s)
+    date_text = data.date_label
+    draw.text((x0, baseline_y), date_text, font=f_date, fill=COLOR_BLACK, anchor="ls")
+    date_w = draw.textlength(date_text, font=f_date)
+    draw.text(
+        (x0 + date_w + round(6 * s), baseline_y),
+        f"({data.weekday_label})",
+        font=f_weekday,
+        fill=COLOR_BLACK,
+        anchor="ls",
+    )
+
+    line_y = right_bottom + round(8 * s)
+    line_w = max(2, round(4 * s))
+    draw.line((x0, line_y, x1, line_y), fill=COLOR_BLACK, width=line_w)
+    return line_y + line_w / 2.0
+
+
+def _draw_card(
+    draw: ImageDraw.ImageDraw,
+    fonts: _FontPack,
+    *,
+    box: tuple[float, float, float, float],
+    title: str,
+    main: str,
+    sub: str,
+    main_px: float,
+    is_mock: bool,
+    s: float,
+) -> None:
+    """サマリーカード 1 枚を描画する。"""
+    x0, y0, x1, y1 = box
+    draw.rounded_rectangle(
+        box,
+        radius=round(10 * s),
+        fill=COLOR_WHITE,
+        outline=COLOR_BLACK,
+        width=max(2, round(3 * s)),
+    )
+    pad_x = round(14 * s)
+    inner_x = x0 + pad_x
+    inner_w = (x1 - x0) - 2 * pad_x
+
+    f_title = fonts.bold(18)
+    f_main = fonts.bold(main_px)
+    f_sub = fonts.bold(17)
+
+    title_y = y0 + round(8 * s)
+    draw.text((inner_x, title_y), title, font=f_title, fill=COLOR_DARK, anchor="la")
+    if is_mock:
+        title_w = draw.textlength(title, font=f_title)
+        f_mock = fonts.bold(13)
+        mock_text = "(仮)"
+        mock_w = draw.textlength(mock_text, font=f_mock)
+        bx0 = inner_x + title_w + round(6 * s)
+        by0 = title_y + round(1 * s)
+        bx1 = bx0 + mock_w + round(10 * s)
+        by1 = by0 + round(18 * s)
+        draw.rounded_rectangle(
+            (bx0, by0, bx1, by1),
+            radius=round(4 * s),
+            fill=COLOR_WHITE,
+            outline=COLOR_BLACK,
+            width=max(1, round(2 * s)),
+        )
+        draw.text(
+            ((bx0 + bx1) / 2.0, (by0 + by1) / 2.0),
+            mock_text,
+            font=f_mock,
+            fill=COLOR_BLACK,
+            anchor="mm",
+        )
+
+    main_y = y0 + (y1 - y0) * 0.47
+    main_fit = _truncate_text(draw, main, f_main, inner_w)
+    draw.text((inner_x, main_y), main_fit, font=f_main, fill=COLOR_BLACK, anchor="lm")
+
+    sub_y = y1 - round(9 * s)
+    sub_fit = _truncate_text(draw, sub, f_sub, inner_w)
+    draw.text((inner_x, sub_y), sub_fit, font=f_sub, fill=COLOR_TEXT_SUB, anchor="ld")
+
+
+def _draw_summary(
+    draw: ImageDraw.ImageDraw,
+    data: DashboardData,
+    fonts: _FontPack,
+    *,
+    x0: float,
+    x1: float,
+    y0: float,
+    s: float,
+) -> float:
+    """2×2 サマリーカード群を描画し、下端の Y 座標を返す。"""
+    gap = round(10 * s)
+    card_w = (x1 - x0 - gap) / 2.0
+    card_h = round(104 * s)
+
+    cards = (
+        (
+            0,
+            0,
+            "最終授乳・ミルクから",
+            data.last_feed_elapsed,
+            data.last_feed_detail,
+            38.0,
+            False,
+        ),
+        (
+            1,
+            0,
+            "今日のミルク",
+            data.milk_total_label,
+            f"{data.milk_count_label}（Formula 合計）",
+            38.0,
+            False,
+        ),
+        (
+            0,
+            1,
+            "今日のおむつ",
+            data.diaper_count_label,
+            data.diaper_detail_label,
+            38.0,
+            False,
+        ),
+        (
+            1,
+            1,
+            "室内温湿度",
+            f"{data.sensor.temperature_label} / {data.sensor.humidity_label}",
+            data.sensor.detail,
+            34.0,
+            data.sensor.is_mock,
+        ),
+    )
+
+    for col, row, title, main, sub, main_px, is_mock in cards:
+        cx0 = x0 + col * (card_w + gap)
+        cy0 = y0 + row * (card_h + gap)
+        _draw_card(
+            draw,
+            fonts,
+            box=(cx0, cy0, cx0 + card_w, cy0 + card_h),
+            title=title,
+            main=main,
+            sub=sub,
+            main_px=main_px,
+            is_mock=is_mock,
+            s=s,
+        )
+
+    return y0 + 2 * card_h + gap
+
+
+def _draw_state_box(
+    draw: ImageDraw.ImageDraw,
+    fonts: _FontPack,
+    *,
+    box: tuple[float, float, float, float],
+    title: str,
+    bodies: tuple[str, ...],
+    is_error: bool,
+    s: float,
+) -> None:
+    """エラー・空状態のメッセージ枠を描画する。"""
+    x0, y0, x1, y1 = box
+    draw.rounded_rectangle(
+        box,
+        radius=round(10 * s),
+        fill=COLOR_WHITE,
+        outline=COLOR_BLACK,
+        width=max(2, round(3 * s)),
+    )
+    f_title = fonts.bold(36)
+    f_body = fonts.regular(21)
+    max_body_w = min(round(820 * s), (x1 - x0) - round(56 * s))
+
+    wrapped_paragraphs = [_wrap_text(draw, body, f_body, max_body_w) for body in bodies]
+    title_h = round(46 * s)
+    line_h = round(30 * s)
+    para_gap = round(14 * s)
+
+    total_h = title_h
+    if is_error:
+        total_h += round(12 * s)
+    for lines in wrapped_paragraphs:
+        total_h += para_gap + len(lines) * line_h
+
+    cx = (x0 + x1) / 2.0
+    cur_y = max(y0 + round(24 * s), (y0 + y1 - total_h) / 2.0)
+
+    draw.text((cx, cur_y), title, font=f_title, fill=COLOR_BLACK, anchor="ma")
+    cur_y += title_h
+    if is_error:
+        title_w = draw.textlength(title, font=f_title)
+        draw.line(
+            (cx - title_w / 2.0, cur_y, cx + title_w / 2.0, cur_y),
+            fill=COLOR_BLACK,
+            width=max(2, round(4 * s)),
+        )
+        cur_y += round(12 * s)
+
+    for lines in wrapped_paragraphs:
+        cur_y += para_gap
+        for line in lines:
+            if cur_y + line_h > y1 - round(16 * s):
+                return
+            draw.text((cx, cur_y), line, font=f_body, fill=COLOR_BLACK, anchor="ma")
+            cur_y += line_h
+
+
+def _draw_timeline_row(
+    draw: ImageDraw.ImageDraw,
+    row: TimelineRow,
+    index: int,
+    fonts: _FontPack,
+    *,
+    x0: float,
+    x1: float,
+    y0: float,
+    row_h: float,
+    dense: bool,
+    s: float,
+) -> None:
+    """タイムライン 1 行を描画する。"""
+    y1 = y0 + row_h
+    if index % 2 == 1:
+        draw.rectangle((x0, y0, x1, y1), fill=COLOR_ROW_ALT)
+    draw.line((x0, y1 - 1, x1, y1 - 1), fill=COLOR_BORDER_ROW, width=1)
+
+    gap = round((7 if dense else 9) * s)
+    pad_x = round(5 * s)
+    cur_x = x0 + pad_x
+    cy = (y0 + y1) / 2.0
+
+    # 時刻列
+    time_w = round((62 if dense else 74) * s)
+    f_time = fonts.bold(20 if dense else 25)
+    if row.sub_time_label:
+        f_sub = fonts.bold(10.5 if dense else 13)
+        draw.text(
+            (cur_x, y0 + row_h * 0.33),
+            row.time_label,
+            font=f_time,
+            fill=COLOR_BLACK,
+            anchor="lm",
+        )
+        draw.text(
+            (cur_x, y0 + row_h * 0.75),
+            row.sub_time_label,
+            font=f_sub,
+            fill=COLOR_TEXT_SUB,
+            anchor="lm",
+        )
+    else:
+        draw.text((cur_x, cy), row.time_label, font=f_time, fill=COLOR_BLACK, anchor="lm")
+    cur_x += time_w + gap
+
+    # バッジ列
+    is_other = row.css_class == "other"
+    if is_other:
+        badge_w = round((180 if dense else 230) * s)
+        badge_px = 12.0 if dense else 15.0
+    else:
+        badge_w = round((108 if dense else 126) * s)
+        badge_px = 16.0 if dense else 20.0
+
+    badge_h = round((24 if dense else 32) * s)
+    by0 = cy - badge_h / 2.0
+    by1 = cy + badge_h / 2.0
+    badge_box = (cur_x, by0, cur_x + badge_w, by1)
+
+    if row.css_class == "feed":
+        bg, fg, bw, style = COLOR_BLACK, COLOR_WHITE, max(1, round(2 * s)), "solid"
+    elif row.css_class == "sleep":
+        bw = max(1, round((2 if dense else 3) * s))
+        bg, fg, style = COLOR_SLEEP_BG, COLOR_BLACK, "solid"
+    elif row.css_class == "diaper":
+        bg, fg, bw, style = COLOR_DIAPER_BG, COLOR_BLACK, max(1, round(2 * s)), "dotted"
+    else:
+        bg, fg, bw, style = COLOR_WHITE, COLOR_BLACK, max(1, round(2 * s)), "dashed"
+
+    _draw_badge_box(
+        draw,
+        badge_box,
+        radius=round(6 * s),
+        fill=bg,
+        border_width=bw,
+        border_style=style,
+        scale=s,
+    )
+    f_badge = fonts.bold(badge_px)
+    badge_text = _truncate_text(draw, row.badge, f_badge, badge_w - round(10 * s))
+    draw.text((cur_x + badge_w / 2.0, cy), badge_text, font=f_badge, fill=fg, anchor="mm")
+    cur_x += badge_w + gap
+
+    # 値列
+    if is_other:
+        value_w = round((90 if dense else 104) * s)
+    else:
+        value_w = round((118 if dense else 142) * s)
+    if row.value:
+        f_val = fonts.bold(18 if dense else 23)
+        val_text = _truncate_text(draw, row.value, f_val, value_w)
+        draw.text((cur_x, cy), val_text, font=f_val, fill=COLOR_BLACK, anchor="lm")
+    cur_x += value_w + gap
+
+    # メモ列
+    memo_w = (x1 - pad_x) - cur_x
+    if row.memo and memo_w > 10:
+        f_memo = fonts.regular(15 if dense else 19)
+        memo_text = _truncate_text(draw, row.memo, f_memo, memo_w)
+        draw.text((cur_x, cy), memo_text, font=f_memo, fill=COLOR_DARK, anchor="lm")
+
+
+def render_dashboard_png(
+    data: DashboardData,
+    *,
+    width: int,
+    height: int,
+    regular_font_path: Optional[Path | str] = None,
+    bold_font_path: Optional[Path | str] = None,
+) -> bytes:
+    """``DashboardData`` を Pillow で直接描画し 8-bit グレースケール PNG を返す。"""
+    reg_path = (
+        Path(regular_font_path)
+        if regular_font_path is not None
+        else _find_font_path("FONT_REGULAR_PATH", _REGULAR_FONT_CANDIDATES)
+    )
     try:
-        with Image.open(io.BytesIO(png_bytes)) as image:
-            gray = image.convert("L")
-    except Exception as exc:  # noqa: BLE001
-        raise RendererError(f"failed to decode screenshot png: {type(exc).__name__}: {exc}") from None
+        bold_path = (
+            Path(bold_font_path)
+            if bold_font_path is not None
+            else _find_font_path("FONT_BOLD_PATH", _BOLD_FONT_CANDIDATES)
+        )
+    except RendererError:
+        bold_path = reg_path
 
-    if gray.size != (width, height):
-        gray = gray.resize((width, height), Image.Resampling.LANCZOS)
+    if not reg_path.is_file():
+        raise RendererError(f"regular font file does not exist: {reg_path}")
+    if not bold_path.is_file():
+        raise RendererError(f"bold font file does not exist: {bold_path}")
+
+    s = min(width / BASE_WIDTH, height / BASE_HEIGHT)
+    fonts = _FontPack(reg_path, bold_path, s)
+
+    image = Image.new("L", (width, height), COLOR_WHITE)
+    draw = ImageDraw.Draw(image)
+
+    pad_x = round(32 * (width / BASE_WIDTH))
+    pad_top = round(26 * (height / BASE_HEIGHT))
+    pad_bottom = round(24 * (height / BASE_HEIGHT))
+    gap = round(11 * s)
+
+    x0 = float(pad_x)
+    x1 = float(width - pad_x)
+    bottom_limit = float(height - pad_bottom)
+
+    # 1. ヘッダ
+    y = _draw_header(draw, data, fonts, x0=x0, x1=x1, y0=float(pad_top), s=s)
+    y += gap
+
+    # 2. サマリー 2×2 カード
+    y = _draw_summary(draw, data, fonts, x0=x0, x1=x1, y0=y, s=s)
+    y += gap
+
+    # 3. タイムライン見出し
+    f_head_title = fonts.bold(25)
+    f_head_note = fonts.bold(16)
+    head_base_y = y + round(28 * s)
+    draw.text(
+        (x0 + round(2 * s), head_base_y),
+        "直近24時間のタイムライン",
+        font=f_head_title,
+        fill=COLOR_BLACK,
+        anchor="ls",
+    )
+    draw.text(
+        (x1 - round(2 * s), head_base_y),
+        f"新しい順 ／ {len(data.rows)}件",
+        font=f_head_note,
+        fill=COLOR_MUTED,
+        anchor="rs",
+    )
+    y = head_base_y + gap
+
+    # 4. エラー / 空 / タイムライン本体
+    if data.error_message:
+        _draw_state_box(
+            draw,
+            fonts,
+            box=(x0, y, x1, bottom_limit),
+            title="データ取得エラー",
+            bodies=(
+                data.error_message,
+                "DB の状態を確認してください。復旧後は自動的に表示されます。",
+            ),
+            is_error=True,
+            s=s,
+        )
+    elif data.is_empty:
+        _draw_state_box(
+            draw,
+            fonts,
+            box=(x0, y, x1, bottom_limit),
+            title="直近24時間の記録はありません",
+            bodies=("ピヨログの収集がまだ完了していないか、記録がありません。",),
+            is_error=False,
+            s=s,
+        )
+    else:
+        border_w = max(2, round(3 * s))
+        draw.line((x0, y, x1, y), fill=COLOR_BLACK, width=border_w)
+        row_h = float(round((33 if data.dense else 48) * s))
+        row_y = y + border_w / 2.0
+        max_row_bottom = bottom_limit - border_w / 2.0
+
+        for idx, row in enumerate(data.rows):
+            if row_y + row_h > max_row_bottom + 1.0:
+                break
+            _draw_timeline_row(
+                draw,
+                row,
+                idx,
+                fonts,
+                x0=x0,
+                x1=x1,
+                y0=row_y,
+                row_h=row_h,
+                dense=data.dense,
+                s=s,
+            )
+            row_y += row_h
+
+        draw.line((x0, bottom_limit, x1, bottom_limit), fill=COLOR_BLACK, width=border_w)
 
     output = io.BytesIO()
-    gray.save(output, format="PNG", optimize=True)
+    image.save(output, format="PNG", optimize=True)
     return output.getvalue()
 
 
@@ -155,11 +798,13 @@ class DashboardRenderer:
         width: int,
         height: int,
         templates_dir: Optional[Path | str] = None,
-        screenshot_fn: Optional[Callable[[str, int, int], bytes]] = None,
+        regular_font_path: Optional[Path | str] = None,
+        bold_font_path: Optional[Path | str] = None,
     ) -> None:
         self.width = width
         self.height = height
-        self._screenshot_fn = screenshot_fn or screenshot_html
+        self._regular_font_path = regular_font_path
+        self._bold_font_path = bold_font_path
         tdir = Path(templates_dir) if templates_dir is not None else default_templates_dir()
         self._env = Environment(
             loader=FileSystemLoader(str(tdir)),
@@ -180,6 +825,15 @@ class DashboardRenderer:
             raise RendererError(f"failed to render template: {type(exc).__name__}: {exc}") from None
 
     def render_png(self, data: DashboardData) -> bytes:
-        html = self.render_html(data)
-        raw_png = self._screenshot_fn(html, self.width, self.height)
-        return to_grayscale_png(raw_png, self.width, self.height)
+        try:
+            return render_dashboard_png(
+                data,
+                width=self.width,
+                height=self.height,
+                regular_font_path=self._regular_font_path,
+                bold_font_path=self._bold_font_path,
+            )
+        except RendererError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise RendererError(f"failed to render png: {type(exc).__name__}: {exc}") from None

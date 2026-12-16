@@ -45,30 +45,22 @@
 
 - エラー時：
   - DB 接続・クエリエラーはクラッシュさせず、HTML/PNG 内に「データ取得エラー」状態（scrub 済みメッセージ）を描画して `200` を返す。
-  - テンプレート/Chromium レンダリング自体の失敗は `503` を返す（レスポンス本文・ログにトークン等のシークレットを含めない）。
+  - テンプレート/Pillow レンダリング自体の失敗は `503` を返す（レスポンス本文・ログにトークン等のシークレットを含めない）。
 
 ### 2.3 レンダリングパイプライン
 ```
-DuckDB (quack) ── SQL ──▶ DashboardData ── Jinja2 ──▶ e-ink HTML
-                                                       │
-                                               Chromium headless shell (CLI)
-                                                       │  screenshot PNG (RGB)
-                                                       ▼
-                                               Pillow convert("L")
-                                                       │
-                                                       ▼
-                                        8-bit グレースケール PNG (1072×1448)
+DuckDB (quack) ── SQL ──▶ DashboardData ──┬── Pillow (ImageDraw, "L") ──▶ 8-bit グレースケール PNG (1072×1448)
+                                          └── Jinja2 ──▶ ブラウザ確認用 HTML (/preview)
 ```
-- レイアウト重視のため HTML/CSS で設計し、Chromium headless shell の CLI（`--screenshot`）で viewport を `KINDLE_WIDTH × KINDLE_HEIGHT`（`--force-device-scale-factor=1`）に固定してスクリーンショットを取得する。
-- コンテナには日本語フォント `fonts-noto-cjk` を導入し、テンプレートの font-family は `"Noto Sans CJK JP", "Noto Sans JP", ...` を指定する。
-- スクリーンショットは Pillow で `L` モードへ変換し、サイズが目標と異なる場合のみ LANCZOS でリサイズして PNG（`optimize=True`）で保存する。
+- Chromium / Playwright を使わず、Pillow (`ImageDraw`) で `KINDLE_WIDTH × KINDLE_HEIGHT` の 8-bit グレースケール（`L` モード）PNG を直接描画する。
+- コンテナには日本語フォント `fonts-noto-cjk` を導入し（不要な `NotoSerifCJK` は削除）、Pillow が `NotoSansCJK-Regular.ttc` / `NotoSansCJK-Bold.ttc` の JP フェイスを直接読み込んで描画する（`FONT_REGULAR_PATH` / `FONT_BOLD_PATH` で上書き可）。
+- 出力 PNG は `optimize=True` で圧縮して返す。
 
 ### 2.4 リソース制約への配慮（Proxmox LXC: 2 vCPU / 2GB RAM / 16GB ディスク）
 - インメモリ TTL キャッシュ（デフォルト `RENDER_CACHE_SECONDS=60`）と `threading.Lock` による排他制御を設ける。
   - キャッシュヒット時は DB 取得・レンダリングを行わない。
-  - 同時アクセス・短時間連打時はロック待機し、ロック取得後にキャッシュを再確認（double-checked locking）することで Chromium の多重起動・多重レンダリングを防ぐ。
-- Chromium headless shell はレンダリングごとに subprocess で起動し、`--no-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu` 等の最小限オプションで実行する。`--screenshot` の出力を一時ディレクトリ経由で受け取り、終了後に確実に削除する。
-- Dockerfile では Playwright を browser ステージでの headless shell 取得にだけ使い、実行イメージには含めない。実行ステージでは `ldd` で必要な共有ライブラリだけを apt で導入し、`NotoSerifCJK`・ffmpeg・追加ロケール・SwiftShader などを削ってイメージサイズを抑える。手元 Mac (arm64) で `linux/amd64` 向けにビルドし、SSH パイプ転送する前提。
+  - 同時アクセス・短時間連打時はロック待機し、ロック取得後にキャッシュを再確認（double-checked locking）することで多重レンダリングを防ぐ。
+- ブラウザエンジンを完全に排除し、Pillow 直接描画のみとすることでイメージサイズ・メモリ消費・描画時間（約 100ms 台）を大幅に削減する。手元 Mac (arm64) で `linux/amd64` 向けにビルドし、SSH パイプ転送する前提。
 
 ### 2.5 DuckDB (`quack`) 接続と SQL リテラル
 - `collectors/piyolog/src/piyolog_collector/storage.py` の接続実装を踏襲する：
@@ -143,17 +135,14 @@ DuckDB (quack) ── SQL ──▶ DashboardData ── Jinja2 ──▶ e-ink 
   4. タイムライン：時刻（睡眠は開始＋`→ 終了`）、種別バッジ、数値/単位、メモ・詳細。授乳は黒地白文字、睡眠は太枠グレー、おむつは点線枠、その他/未知は破線枠で視認性を確保。
 - Jinja2 は `autoescape=True` で描画し、メモや未知イベントの詳細に HTML が含まれてもエスケープされる。
 
-### 3.4 レンダリング & グレースケール変換 (`renderer.py`)
-- `DashboardRenderer(width, height, templates_dir=..., screenshot_fn=...)`：
-  - `render_html(data)`: Jinja2 で HTML 文字列を生成。
-  - `render_png(data)`: HTML → スクリーンショット → `to_grayscale_png()` で 8-bit グレースケール PNG バイト列を返す。
-- `screenshot_html(html, width, height)`：
-  - `find_headless_shell()` で `CHROME_HEADLESS_SHELL` 環境変数、`PATH`、`/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell` の順に実行ファイルを解決する。
-  - `HEADLESS_SHELL_ARGS`: `--no-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu`, `--disable-extensions`, `--disable-background-networking`, `--disable-default-apps`, `--disable-sync`, `--disable-translate`, `--metrics-recording-only`, `--mute-audio`, `--no-first-run`, `--hide-scrollbars`, `--force-device-scale-factor=1`。
-  - HTML を一時ファイルへ書いて `chrome-headless-shell --window-size=W,H --virtual-time-budget=5000 --screenshot=... file://...` を実行し、PNG を読み取る。
-  - タイムアウト・異常終了・出力なしは `RendererError` へ変換し、一時ディレクトリは `TemporaryDirectory` で必ず削除する。
-- `to_grayscale_png(png_bytes, width, height)`：
-  - Pillow で開いて `convert("L")`、サイズ不一致時のみ LANCZOS でリサイズし、PNG で保存。
+### 3.4 レンダリング (`renderer.py`)
+- `DashboardRenderer(width, height, templates_dir=..., regular_font_path=..., bold_font_path=...)`：
+  - `render_html(data)`: Jinja2 で `/preview` 用 HTML 文字列を生成。
+  - `render_png(data)`: `render_dashboard_png()` で 8-bit グレースケール PNG バイト列を直接生成して返す。
+- `render_dashboard_png(data, width, height, ...)`：
+  - `FONT_REGULAR_PATH` / `FONT_BOLD_PATH`（未指定時は `NotoSansCJK-*.ttc` や macOS ヒラギノ等を自動探索し、TTC は JP フェイス index を選択）を読み込み、サイズごとにキャッシュする。
+  - `1072×1448` を基準に `min(width / 1072, height / 1448)` でスケーリングし、ヘッダー・2×2 サマリカード・タイムライン（通常/dense・実線/点線/破線バッジ・`…` 省略）・エラー/空状態（折り返し表示）を `Image.new("L", ...)` へ直接描画する。
+  - フォント欠落や描画失敗時は `RendererError` を送出する。
 
 ### 3.5 キャッシュと排他ロック (`service.py`)
 - `DashboardService(config, repository, renderer, clock=time.monotonic)`：
@@ -176,11 +165,9 @@ DuckDB (quack) ── SQL ──▶ DashboardData ── Jinja2 ──▶ e-ink 
 ## 4. Docker / Compose / デプロイ構成
 
 ### 4.1 `web/Dockerfile`
-- マルチステージビルド:
-  - `browser` ステージ: `python:3.12-slim-bookworm` に Playwright を一時インストールし、`playwright install --only-shell chromium` で headless shell を取得。ffmpeg、en-US/ja 以外のロケール、SwiftShader を削除してから `COPY --from=browser /ms-playwright /ms-playwright` で実行ステージへコピーする（Playwright の Node ドライバは実行イメージに含めない）。
-  - 実行ステージ: `python:3.12-slim-bookworm`（trixie の `libgbm1` は Mesa/LLVM を引き込むため bookworm 固定）。環境変数は `PYTHONUNBUFFERED=1`, `PYTHONDONTWRITEBYTECODE=1`, `PYTHONPATH=/app/src`, `CHROME_HEADLESS_SHELL=/usr/local/bin/chrome-headless-shell`。
+- 単一ステージ（`python:3.12-slim-bookworm`）。環境変数は `PYTHONUNBUFFERED=1`, `PYTHONDONTWRITEBYTECODE=1`, `PYTHONPATH=/app/src`。
 - `requirements.txt` を `pip install --no-cache-dir`（`duckdb==2.0.1` で `db` サーバと ABI を固定）。
-- apt では `fonts-noto-cjk` と headless shell が必要とする共有ライブラリ（`ldd` で確認したもの）だけを `--no-install-recommends` で導入し、apt リストを削除。使わない `NotoSerifCJK-*.ttc` は削除して `fc-cache -f` を実行する。
+- apt では `ca-certificates` と `fonts-noto-cjk` のみを `--no-install-recommends` で導入し、apt リストと使わない `NotoSerifCJK-*.ttc` を削除する（Chromium / Playwright / X11・GBM・NSS 系ライブラリは不要）。
 - ビルド時に `duckdb` の `quack` / `httpfs` 拡張を事前 `INSTALL`。
 - `src/`, `queries/`, `templates/`, `tests/` をコピーし `EXPOSE 8080`、`CMD ["python", "-u", "-m", "kindle_web.main"]`。
 - `.dockerignore` で `.venv/`, `samples/`, `__pycache__`, `.pytest_cache` 等を除外。
