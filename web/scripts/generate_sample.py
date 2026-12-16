@@ -1,6 +1,7 @@
 """モックデータからサンプル PNG を生成する（DB 不要）。
 
 使い方:
+    CHROME_HEADLESS_SHELL=/path/to/chrome-headless-shell \\
     PYTHONPATH=web/src web/.venv/bin/python web/scripts/generate_sample.py
 """
 

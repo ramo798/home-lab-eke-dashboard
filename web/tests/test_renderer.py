@@ -90,7 +90,7 @@ def test_to_grayscale_png_produces_8bit_grayscale_and_resizes():
         assert image.size == (60, 45)
 
 
-def test_render_png_with_playwright_1072x1448_grayscale(sample_data):
+def test_render_png_with_headless_shell_1072x1448_grayscale(sample_data):
     data = sample_data()
     renderer = DashboardRenderer(width=1072, height=1448)
     png = renderer.render_png(data)

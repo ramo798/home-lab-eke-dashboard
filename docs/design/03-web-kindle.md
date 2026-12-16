@@ -51,7 +51,7 @@
 ```
 DuckDB (quack) ── SQL ──▶ DashboardData ── Jinja2 ──▶ e-ink HTML
                                                        │
-                                               Playwright (Chromium headless)
+                                               Chromium headless shell (CLI)
                                                        │  screenshot PNG (RGB)
                                                        ▼
                                                Pillow convert("L")
@@ -59,7 +59,7 @@ DuckDB (quack) ── SQL ──▶ DashboardData ── Jinja2 ──▶ e-ink 
                                                        ▼
                                         8-bit グレースケール PNG (1072×1448)
 ```
-- レイアウト重視のため HTML/CSS で設計し、Chromium headless の viewport を `KINDLE_WIDTH × KINDLE_HEIGHT`（`device_scale_factor=1`）に固定してスクリーンショットを取得する。
+- レイアウト重視のため HTML/CSS で設計し、Chromium headless shell の CLI（`--screenshot`）で viewport を `KINDLE_WIDTH × KINDLE_HEIGHT`（`--force-device-scale-factor=1`）に固定してスクリーンショットを取得する。
 - コンテナには日本語フォント `fonts-noto-cjk` を導入し、テンプレートの font-family は `"Noto Sans CJK JP", "Noto Sans JP", ...` を指定する。
 - スクリーンショットは Pillow で `L` モードへ変換し、サイズが目標と異なる場合のみ LANCZOS でリサイズして PNG（`optimize=True`）で保存する。
 
@@ -67,8 +67,8 @@ DuckDB (quack) ── SQL ──▶ DashboardData ── Jinja2 ──▶ e-ink 
 - インメモリ TTL キャッシュ（デフォルト `RENDER_CACHE_SECONDS=60`）と `threading.Lock` による排他制御を設ける。
   - キャッシュヒット時は DB 取得・レンダリングを行わない。
   - 同時アクセス・短時間連打時はロック待機し、ロック取得後にキャッシュを再確認（double-checked locking）することで Chromium の多重起動・多重レンダリングを防ぐ。
-- Chromium はレンダリングごとに起動し、`--no-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu` 等の最小限オプションで実行する。例外時も含めて `context.close()` / `browser.close()` を `finally` で必ず実行し、ページ・リソースを解放する。
-- Dockerfile では Playwright の Chromium を headless shell のみ導入（`playwright install --with-deps --only-shell chromium`）し、apt リスト・pip キャッシュ・`/root/.cache` 等を削除してイメージサイズを抑える。手元 Mac (arm64) で `linux/amd64` 向けにビルドし、SSH パイプ転送する前提。
+- Chromium headless shell はレンダリングごとに subprocess で起動し、`--no-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu` 等の最小限オプションで実行する。`--screenshot` の出力を一時ディレクトリ経由で受け取り、終了後に確実に削除する。
+- Dockerfile では Playwright を browser ステージでの headless shell 取得にだけ使い、実行イメージには含めない。実行ステージでは `ldd` で必要な共有ライブラリだけを apt で導入し、`NotoSerifCJK`・ffmpeg・追加ロケール・SwiftShader などを削ってイメージサイズを抑える。手元 Mac (arm64) で `linux/amd64` 向けにビルドし、SSH パイプ転送する前提。
 
 ### 2.5 DuckDB (`quack`) 接続と SQL リテラル
 - `collectors/piyolog/src/piyolog_collector/storage.py` の接続実装を踏襲する：
@@ -148,10 +148,10 @@ DuckDB (quack) ── SQL ──▶ DashboardData ── Jinja2 ──▶ e-ink 
   - `render_html(data)`: Jinja2 で HTML 文字列を生成。
   - `render_png(data)`: HTML → スクリーンショット → `to_grayscale_png()` で 8-bit グレースケール PNG バイト列を返す。
 - `screenshot_html(html, width, height)`：
-  - `sync_playwright().chromium.launch(headless=True, args=CHROMIUM_ARGS)`。
-  - `CHROMIUM_ARGS`: `--no-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu`, `--disable-extensions`, `--disable-background-networking`, `--disable-default-apps`, `--disable-sync`, `--disable-translate`, `--metrics-recording-only`, `--mute-audio`, `--no-first-run`, `--hide-scrollbars`, `--disable-software-rasterizer`。
-  - `browser.new_context(viewport={width, height}, device_scale_factor=1)` → `page.set_content(html, wait_until="load")` → `document.fonts.ready` 待機 → `page.screenshot(type="png", full_page=False)`。
-  - `finally` で `context.close()` / `browser.close()` を保証。Playwright エラーは `RendererError` へ変換。
+  - `find_headless_shell()` で `CHROME_HEADLESS_SHELL` 環境変数、`PATH`、`/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell` の順に実行ファイルを解決する。
+  - `HEADLESS_SHELL_ARGS`: `--no-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu`, `--disable-extensions`, `--disable-background-networking`, `--disable-default-apps`, `--disable-sync`, `--disable-translate`, `--metrics-recording-only`, `--mute-audio`, `--no-first-run`, `--hide-scrollbars`, `--force-device-scale-factor=1`。
+  - HTML を一時ファイルへ書いて `chrome-headless-shell --window-size=W,H --virtual-time-budget=5000 --screenshot=... file://...` を実行し、PNG を読み取る。
+  - タイムアウト・異常終了・出力なしは `RendererError` へ変換し、一時ディレクトリは `TemporaryDirectory` で必ず削除する。
 - `to_grayscale_png(png_bytes, width, height)`：
   - Pillow で開いて `convert("L")`、サイズ不一致時のみ LANCZOS でリサイズし、PNG で保存。
 
@@ -176,11 +176,11 @@ DuckDB (quack) ── SQL ──▶ DashboardData ── Jinja2 ──▶ e-ink 
 ## 4. Docker / Compose / デプロイ構成
 
 ### 4.1 `web/Dockerfile`
-- ベースイメージ: `python:3.12-slim`
-- 環境変数: `PYTHONUNBUFFERED=1`, `PYTHONDONTWRITEBYTECODE=1`, `PYTHONPATH=/app/src`, `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`
-- `requirements.txt` を `pip install --no-cache-dir`
-- `fonts-noto-cjk` を apt で導入し apt リストを削除。
-- `playwright install --with-deps --only-shell chromium` で Chromium headless shell と実行依存のみ導入し、キャッシュ・一時ファイルを削除。
+- マルチステージビルド:
+  - `browser` ステージ: `python:3.12-slim-bookworm` に Playwright を一時インストールし、`playwright install --only-shell chromium` で headless shell を取得。ffmpeg、en-US/ja 以外のロケール、SwiftShader を削除してから `COPY --from=browser /ms-playwright /ms-playwright` で実行ステージへコピーする（Playwright の Node ドライバは実行イメージに含めない）。
+  - 実行ステージ: `python:3.12-slim-bookworm`（trixie の `libgbm1` は Mesa/LLVM を引き込むため bookworm 固定）。環境変数は `PYTHONUNBUFFERED=1`, `PYTHONDONTWRITEBYTECODE=1`, `PYTHONPATH=/app/src`, `CHROME_HEADLESS_SHELL=/usr/local/bin/chrome-headless-shell`。
+- `requirements.txt` を `pip install --no-cache-dir`（`duckdb==2.0.1` で `db` サーバと ABI を固定）。
+- apt では `fonts-noto-cjk` と headless shell が必要とする共有ライブラリ（`ldd` で確認したもの）だけを `--no-install-recommends` で導入し、apt リストを削除。使わない `NotoSerifCJK-*.ttc` は削除して `fc-cache -f` を実行する。
 - ビルド時に `duckdb` の `quack` / `httpfs` 拡張を事前 `INSTALL`。
 - `src/`, `queries/`, `templates/`, `tests/` をコピーし `EXPOSE 8080`、`CMD ["python", "-u", "-m", "kindle_web.main"]`。
 - `.dockerignore` で `.venv/`, `samples/`, `__pycache__`, `.pytest_cache` 等を除外。
@@ -244,7 +244,7 @@ PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/mnt/us/bin
 - `test_config.py`: デフォルト値（1072×1448 / Asia/Tokyo / キャッシュ 60 秒）、環境変数上書き、必須・不正値の `ConfigError`、トークン非漏洩、`scrub()`。
 - `test_storage.py`: SQL 文字列リテラルエスケープ、テーブル名検証。
 - `test_data.py`: 24 時間窓フィルタ、JST の日付境界、最終授乳経過・今日のミルク合計・おむつ回数、睡眠 `Sleep`〜`WakeUp` 統合・就寝中・孤立 `WakeUp`、`Poop` details の日本語化、未知 `event_type` の表示、0 件状態、センサー実データ表示と仮値フォールバック、DB 接続/クエリエラー時のエラー状態とトークン scrub（ログ含む）。
-- `test_renderer.py`: テンプレートの日本語ラベル・HTML エスケープ・エラー/空状態、RGB→8-bit グレースケール PNG 変換（IHDR bit depth 8 / color type 0, リサイズ）、Playwright 実レンダリングでの `1072×1448` / `L` モード / 非単色の確認。
+- `test_renderer.py`: テンプレートの日本語ラベル・HTML エスケープ・エラー/空状態、RGB→8-bit グレースケール PNG 変換（IHDR bit depth 8 / color type 0, リサイズ）、Chromium headless shell 実レンダリングでの `1072×1448` / `L` モード / 非単色の確認。
 - `test_service.py`: TTL キャッシュヒット・期限切れ、`force_refresh`、キャッシュ 0 秒無効化、6 スレッド同時アクセス時のレンダリング 1 回への直列化、プレビュー。
 - `test_app.py`: `/health`、`/` `/preview`、`/dashboard.png`（`image/png`、`Cache-Control: no-store`、1072×1448 グレースケール、`?refresh=1` で再生成）、解像度変更、DB エラー時の親切な表示とトークン非漏洩、レンダリング失敗時の 503 とトークン非漏洩。
 

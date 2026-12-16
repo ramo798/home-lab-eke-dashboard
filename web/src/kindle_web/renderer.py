@@ -1,15 +1,20 @@
-"""HTML テンプレート → Chromium スクリーンショット → 8-bit グレースケール PNG。
+"""HTML テンプレート → Chromium headless screenshot → 8-bit グレースケール PNG。
 
-Jinja2 で e-ink 向け HTML を生成し、Playwright (Chromium headless) で
+Jinja2 で e-ink 向け HTML を生成し、Chromium headless shell の CLI で
 ``KINDLE_WIDTH × KINDLE_HEIGHT`` にレンダリングし、Pillow で ``L`` モード
-（8-bit グレースケール）PNG に変換する。Chromium はレンダリングごとに起動し、
-例外時も含めて context / browser を確実にクローズする。
+（8-bit グレースケール）PNG に変換する。Playwright の Node ドライバを
+同梱せず、headless shell を直接起動することで実行イメージを小さく保つ。
 """
 
 from __future__ import annotations
 
+import glob
 import io
 import logging
+import os
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -26,7 +31,7 @@ class RendererError(Exception):
 
 
 #: 2 vCPU / 2GB RAM の LXC でも動くよう最小限の Chromium オプション
-CHROMIUM_ARGS = (
+HEADLESS_SHELL_ARGS = (
     "--no-sandbox",
     "--disable-dev-shm-usage",
     "--disable-gpu",
@@ -39,8 +44,10 @@ CHROMIUM_ARGS = (
     "--mute-audio",
     "--no-first-run",
     "--hide-scrollbars",
-    "--disable-software-rasterizer",
+    "--force-device-scale-factor=1",
 )
+SCREENSHOT_TIMEOUT_SECONDS = 30
+VIRTUAL_TIME_BUDGET_MS = 5000
 
 
 def default_templates_dir() -> Path:
@@ -48,34 +55,78 @@ def default_templates_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "templates"
 
 
-def screenshot_html(html: str, width: int, height: int) -> bytes:
-    """HTML を Chromium headless で ``width × height`` に描画し PNG バイト列を返す。"""
-    try:
-        from playwright.sync_api import Error as PlaywrightError
-        from playwright.sync_api import sync_playwright
-    except ImportError as exc:  # pragma: no cover - 依存不足
-        raise RendererError(f"playwright is not available: {exc}") from None
+def find_headless_shell() -> str:
+    """``chrome-headless-shell`` 実行ファイルのパスを返す。"""
+    configured = os.environ.get("CHROME_HEADLESS_SHELL", "").strip()
+    if configured:
+        if Path(configured).is_file():
+            return configured
+        raise RendererError(f"CHROME_HEADLESS_SHELL does not exist: {configured}")
 
-    try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True, args=list(CHROMIUM_ARGS))
-            try:
-                context = browser.new_context(
-                    viewport={"width": width, "height": height},
-                    device_scale_factor=1,
-                )
-                try:
-                    page = context.new_page()
-                    page.set_content(html, wait_until="load", timeout=20_000)
-                    # Web フォント/システムフォントの読み込み完了を待つ
-                    page.evaluate("() => document.fonts.ready.then(() => true)")
-                    png_bytes = page.screenshot(type="png", full_page=False, timeout=20_000)
-                finally:
-                    context.close()
-            finally:
-                browser.close()
-    except PlaywrightError as exc:
-        raise RendererError(f"chromium screenshot failed: {exc}") from None
+    found = shutil.which("chrome-headless-shell")
+    if found:
+        return found
+
+    matches = sorted(
+        glob.glob("/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell")
+    )
+    if matches:
+        return matches[-1]
+
+    raise RendererError(
+        "chrome-headless-shell not found; set CHROME_HEADLESS_SHELL or install the headless shell"
+    )
+
+
+def _error_tail(text: str, limit: int = 500) -> str:
+    compact = " ".join(text.split())
+    return compact[-limit:]
+
+
+def screenshot_html(html: str, width: int, height: int) -> bytes:
+    """HTML を Chromium headless shell で ``width × height`` に描画し PNG バイト列を返す。"""
+    shell = find_headless_shell()
+    with tempfile.TemporaryDirectory(prefix="kindle-web-render-") as tmp_dir:
+        html_path = Path(tmp_dir) / "dashboard.html"
+        png_path = Path(tmp_dir) / "screenshot.png"
+        html_path.write_text(html, encoding="utf-8")
+
+        command = [
+            shell,
+            *HEADLESS_SHELL_ARGS,
+            f"--window-size={width},{height}",
+            f"--virtual-time-budget={VIRTUAL_TIME_BUDGET_MS}",
+            f"--screenshot={png_path}",
+            html_path.as_uri(),
+        ]
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=SCREENSHOT_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RendererError(
+                f"chromium screenshot failed: {type(exc).__name__}: {exc}"
+            ) from None
+
+        if result.returncode != 0:
+            detail = _error_tail(result.stderr)
+            raise RendererError(
+                f"chromium screenshot failed (exit {result.returncode}): {detail}"
+            )
+        try:
+            png_bytes = png_path.read_bytes()
+        except OSError as exc:
+            raise RendererError(
+                f"chromium screenshot produced no file: {type(exc).__name__}: {exc}"
+            ) from None
+
+    if not png_bytes:
+        raise RendererError("chromium screenshot produced an empty png")
     return png_bytes
 
 
