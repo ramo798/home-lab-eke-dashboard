@@ -12,9 +12,9 @@ SSH パイプで転送して `docker load` → `docker compose up` する。
 
 ### 仕組み
 
-1. `docker buildx build --platform linux/amd64 --load` で `eke-dashboard/db:<TAG>` と `eke-dashboard/piyolog:<TAG>` をビルド
+1. `docker buildx build --platform linux/amd64 --load` で `eke-dashboard/db:<TAG>`、`eke-dashboard/piyolog:<TAG>`、`eke-dashboard/web:<TAG>` をビルド
 2. `/srv/eke-dashboard` に `docker-compose.yml` / `compose.prod.yml` / `.env` を配置（`mkdir -p data/piyolog-raw`）
-3. `docker save <2 images> | gzip | ssh ... 'gunzip | docker load'` で転送
+3. `docker save <3 images> | gzip | ssh ... 'gunzip | docker load'` で転送
 4. `DEPLOY_TAG=<TAG> docker compose -f docker-compose.yml -f compose.prod.yml up -d --no-build --remove-orphans`
 5. 旧 `eke-dashboard/*` イメージを削除（16GB ディスク対策）
 
