@@ -1,12 +1,16 @@
-"""HTML テンプレート・PNG 変換・Playwright レンダリングのテスト。"""
+"""HTML テンプレートと Pillow 直接描画 PNG レンダラーのテスト。"""
 
 from __future__ import annotations
 
 import io
+from dataclasses import replace
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from PIL import Image
 
-from kindle_web.renderer import DashboardRenderer, to_grayscale_png
+from kindle_web.dashboard import TimelineRow, build_dashboard_data
+from kindle_web.renderer import DashboardRenderer
 
 
 def _png_header(data: bytes):
@@ -18,13 +22,6 @@ def _png_header(data: bytes):
     bit_depth = data[24]
     color_type = data[25]
     return width, height, bit_depth, color_type
-
-
-def _make_rgb_png(width: int, height: int, color=(200, 100, 50)) -> bytes:
-    image = Image.new("RGB", (width, height), color)
-    buf = io.BytesIO()
-    image.save(buf, format="PNG")
-    return buf.getvalue()
 
 
 def test_render_html_contains_japanese_labels_and_escapes(sample_data):
@@ -60,11 +57,6 @@ def test_render_html_error_and_empty_states(sample_data):
     assert "DB接続エラー &lt;script&gt;" in error_html
     assert "<script>" not in error_html
 
-    from datetime import datetime, timezone
-    from zoneinfo import ZoneInfo
-
-    from kindle_web.dashboard import build_dashboard_data
-
     empty = build_dashboard_data(
         [],
         None,
@@ -77,28 +69,15 @@ def test_render_html_error_and_empty_states(sample_data):
     assert "記録なし" in empty_html
 
 
-def test_to_grayscale_png_produces_8bit_grayscale_and_resizes():
-    src = _make_rgb_png(40, 30)
-    out = to_grayscale_png(src, 60, 45)
-    width, height, bit_depth, color_type = _png_header(out)
-    assert (width, height) == (60, 45)
-    assert bit_depth == 8
-    assert color_type == 0  # grayscale
-
-    with Image.open(io.BytesIO(out)) as image:
-        assert image.mode == "L"
-        assert image.size == (60, 45)
-
-
-def test_render_png_with_headless_shell_1072x1448_grayscale(sample_data):
-    data = sample_data()
+def test_render_png_1072x1448_grayscale(sample_data):
+    data = sample_data(include_sensor=False)
     renderer = DashboardRenderer(width=1072, height=1448)
     png = renderer.render_png(data)
 
     width, height, bit_depth, color_type = _png_header(png)
     assert (width, height) == (1072, 1448)
     assert bit_depth == 8
-    assert color_type == 0
+    assert color_type == 0  # grayscale
 
     with Image.open(io.BytesIO(png)) as image:
         assert image.mode == "L"
@@ -107,3 +86,35 @@ def test_render_png_with_headless_shell_1072x1448_grayscale(sample_data):
         # 白背景と黒文字が描画されている（真っ白/真っ黒な単色画像ではない）
         assert low < 60
         assert high > 220
+
+
+def test_render_png_dense_error_empty_and_custom_size(sample_data):
+    base = sample_data()
+    many_rows = tuple(
+        TimelineRow(
+            time_label=f"{i % 24:02d}:00",
+            sub_time_label="→ 01:00" if i % 4 == 0 else "",
+            badge="ミルク" if i % 3 == 0 else ("睡眠" if i % 3 == 1 else "おしっこ"),
+            value="120 ml" if i % 3 == 0 else "",
+            memo="とても長いメモテキスト" * 10,
+            css_class="feed" if i % 3 == 0 else ("sleep" if i % 3 == 1 else "diaper"),
+        )
+        for i in range(30)
+    )
+    dense_data = replace(base, rows=many_rows, dense=True)
+    error_data = sample_data(error_message="DB接続エラー " * 20)
+    empty_data = build_dashboard_data(
+        [],
+        None,
+        now=datetime(2026, 12, 16, 7, 30, tzinfo=timezone.utc),
+        tz=ZoneInfo("Asia/Tokyo"),
+        display_tz="Asia/Tokyo",
+    )
+
+    renderer = DashboardRenderer(width=800, height=1000)
+    for case in (dense_data, error_data, empty_data):
+        png = renderer.render_png(case)
+        width, height, bit_depth, color_type = _png_header(png)
+        assert (width, height) == (800, 1000)
+        assert bit_depth == 8
+        assert color_type == 0
