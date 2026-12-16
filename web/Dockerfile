@@ -9,14 +9,14 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Pillow 直接描画で使う日本語フォント（Noto Sans CJK）と TLS 証明書のみ導入する。
-# 使わない NotoSerifCJK は削除してイメージサイズを抑える。
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        ca-certificates \
-        fonts-noto-cjk \
-    && rm -rf /var/lib/apt/lists/* \
-    && rm -f /usr/share/fonts/opentype/noto/NotoSerifCJK-*.ttc
+# 日本語フォント（Noto Sans JP Regular / Bold の SubsetOTF のみ、計 ~9MB）を取得する。
+# 日中韓フルパックの fonts-noto-cjk (~180MB) を入れずにイメージサイズを抑える。
+RUN python -c "\
+import pathlib, urllib.request; \
+dst = pathlib.Path('/usr/share/fonts/opentype/noto'); \
+dst.mkdir(parents=True, exist_ok=True); \
+base = 'https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/JP'; \
+[urllib.request.urlretrieve(f'{base}/{n}', dst / n) for n in ('NotoSansJP-Regular.otf', 'NotoSansJP-Bold.otf')]"
 
 # DuckDB の quack 拡張（クライアント接続用）をビルド時に事前インストールする。
 # quack クライアントは httpfs の HTTP 実装を使うため併せて導入する。

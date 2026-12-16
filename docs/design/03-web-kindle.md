@@ -53,7 +53,7 @@ DuckDB (quack) ── SQL ──▶ DashboardData ──┬── Pillow (ImageD
                                           └── Jinja2 ──▶ ブラウザ確認用 HTML (/preview)
 ```
 - Chromium / Playwright を使わず、Pillow (`ImageDraw`) で `KINDLE_WIDTH × KINDLE_HEIGHT` の 8-bit グレースケール（`L` モード）PNG を直接描画する。
-- コンテナには日本語フォント `fonts-noto-cjk` を導入し（不要な `NotoSerifCJK` は削除）、Pillow が `NotoSansCJK-Regular.ttc` / `NotoSansCJK-Bold.ttc` の JP フェイスを直接読み込んで描画する（`FONT_REGULAR_PATH` / `FONT_BOLD_PATH` で上書き可）。
+- コンテナには日本語フォント `NotoSansJP-Regular.otf` / `NotoSansJP-Bold.otf`（`notofonts/noto-cjk` の JP SubsetOTF、計約 9MB）のみを導入し、Pillow が直接読み込んで描画する（`FONT_REGULAR_PATH` / `FONT_BOLD_PATH` で上書き可）。
 - 出力 PNG は `optimize=True` で圧縮して返す。
 
 ### 2.4 リソース制約への配慮（Proxmox LXC: 2 vCPU / 2GB RAM / 16GB ディスク）
@@ -167,7 +167,7 @@ DuckDB (quack) ── SQL ──▶ DashboardData ──┬── Pillow (ImageD
 ### 4.1 `web/Dockerfile`
 - 単一ステージ（`python:3.12-slim-bookworm`）。環境変数は `PYTHONUNBUFFERED=1`, `PYTHONDONTWRITEBYTECODE=1`, `PYTHONPATH=/app/src`。
 - `requirements.txt` を `pip install --no-cache-dir`（`duckdb==2.0.1` で `db` サーバと ABI を固定）。
-- apt では `ca-certificates` と `fonts-noto-cjk` のみを `--no-install-recommends` で導入し、apt リストと使わない `NotoSerifCJK-*.ttc` を削除する（Chromium / Playwright / X11・GBM・NSS 系ライブラリは不要）。
+- apt パッケージは一切不要。ビルド時に `notofonts/noto-cjk` から `NotoSansJP-Regular.otf` / `NotoSansJP-Bold.otf`（SubsetOTF、計約 9MB）のみを `/usr/share/fonts/opentype/noto/` へ配置する（Chromium / Playwright / 共有ライブラリ / 日中韓フルフォントはすべて不要）。
 - ビルド時に `duckdb` の `quack` / `httpfs` 拡張を事前 `INSTALL`。
 - `src/`, `queries/`, `templates/`, `tests/` をコピーし `EXPOSE 8080`、`CMD ["python", "-u", "-m", "kindle_web.main"]`。
 - `.dockerignore` で `.venv/`, `samples/`, `__pycache__`, `.pytest_cache` 等を除外。
