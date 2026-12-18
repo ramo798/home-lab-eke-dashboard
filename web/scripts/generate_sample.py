@@ -6,7 +6,11 @@
 
 from __future__ import annotations
 
+import argparse
+import faulthandler
 import json
+import os
+import signal
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +25,23 @@ from kindle_web.storage import PiyologRecord, SensorReading  # noqa: E402
 
 WIDTH = 1072
 HEIGHT = 1448
+DEFAULT_TIMEOUT_SECONDS = 30
+
+
+def _install_timeout(seconds: int) -> None:
+    """暴走・ハング時にプロセスを確実に終了させる（SIGALRM 対応環境のみ）。"""
+    if seconds <= 0 or not hasattr(signal, "SIGALRM"):
+        return
+
+    def _on_timeout(_signum, _frame):
+        sys.stderr.write(
+            f"generate_sample.py timed out after {seconds}s; aborting\n"
+        )
+        faulthandler.dump_traceback(file=sys.stderr)
+        sys.exit(124)
+
+    signal.signal(signal.SIGALRM, _on_timeout)
+    signal.alarm(seconds)
 
 
 def _record(event_id, when, event_type, *, value=None, unit=None, memo=None, raw=None):
@@ -102,14 +123,29 @@ def build_mock_data():
     )
 
 
-def main() -> None:
-    data = build_mock_data()
-    renderer = DashboardRenderer(width=WIDTH, height=HEIGHT)
-    png = renderer.render_png(data)
-    out = ROOT / "samples" / "dashboard-sample.png"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(png)
-    print(f"wrote {out} ({len(png)} bytes)")
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="モックデータからサンプル PNG を生成する")
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=int(os.environ.get("GENERATE_SAMPLE_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)),
+        help="最大実行時間（秒、0 で無効、デフォルト 30）",
+    )
+    args = parser.parse_args(argv)
+
+    faulthandler.enable()
+    _install_timeout(args.timeout)
+    try:
+        data = build_mock_data()
+        renderer = DashboardRenderer(width=WIDTH, height=HEIGHT)
+        png = renderer.render_png(data)
+        out = ROOT / "samples" / "dashboard-sample.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(png)
+        print(f"wrote {out} ({len(png)} bytes)")
+    finally:
+        if hasattr(signal, "SIGALRM"):
+            signal.alarm(0)
 
 
 if __name__ == "__main__":

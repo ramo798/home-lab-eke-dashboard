@@ -22,6 +22,7 @@ base = 'https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF
 # quack クライアントは httpfs の HTTP 実装を使うため併せて導入する。
 RUN python -c "import duckdb; con = duckdb.connect(); con.execute('INSTALL quack'); con.execute('INSTALL httpfs'); con.close()"
 
+COPY pytest.ini ./
 COPY src/ ./src/
 COPY queries/ ./queries/
 COPY templates/ ./templates/
@@ -29,5 +30,7 @@ COPY tests/ ./tests/
 
 EXPOSE 8080
 
-# テストはコマンドを上書きして実行: docker run --rm eke-dashboard/web python -m pytest tests -q
+# テストはネイティブアーキテクチャでビルドし --rm --init + timeout 付きで実行:
+#   make test-web
+#   docker run --rm --init eke-dashboard/web:local-test timeout -k 5 120 python -m pytest tests -q
 CMD ["python", "-u", "-m", "kindle_web.main"]
