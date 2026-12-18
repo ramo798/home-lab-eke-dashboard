@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import io
+import math
 from dataclasses import replace
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from kindle_web.dashboard import TimelineRow, build_dashboard_data
-from kindle_web.renderer import DashboardRenderer
+from kindle_web.renderer import (
+    DashboardRenderer,
+    _draw_dotted_polyline,
+    _draw_patterned_polyline,
+)
 
 
 def _png_header(data: bytes):
@@ -118,3 +123,30 @@ def test_render_png_dense_error_empty_and_custom_size(sample_data):
         assert (width, height) == (800, 1000)
         assert bit_depth == 8
         assert color_type == 0
+
+
+def test_polyline_helpers_terminate_on_degenerate_inputs():
+    image = Image.new("L", (64, 64), 255)
+    draw = ImageDraw.Draw(image)
+    pts = [(0.0, 0.0), (50.0, 0.0), (50.0, 50.0)]
+
+    for dash_len, gap_len in (
+        (0.0, 5.0),
+        (-2.0, 5.0),
+        (5.0, -2.0),
+        (math.nan, 5.0),
+        (5.0, math.inf),
+        (1e-12, 1e-12),
+    ):
+        _draw_patterned_polyline(
+            draw, pts, dash_len=dash_len, gap_len=gap_len, fill=0, width=1
+        )
+    _draw_patterned_polyline(
+        draw, [(0.0, 0.0), (math.inf, 0.0)], dash_len=4.0, gap_len=4.0, fill=0, width=1
+    )
+
+    for spacing in (0.0, -1.0, math.nan, math.inf, 1e-12):
+        _draw_dotted_polyline(draw, pts, spacing=spacing, dot_radius=1.0, fill=0)
+    _draw_dotted_polyline(
+        draw, [(0.0, 0.0), (math.nan, 0.0)], spacing=4.0, dot_radius=1.0, fill=0
+    )

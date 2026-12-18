@@ -102,7 +102,7 @@ def test_concurrent_requests_render_only_once(web_config):
     service = DashboardService(web_config, repo, renderer, clock=FakeClock())
 
     workers = 6
-    barrier = threading.Barrier(workers)
+    barrier = threading.Barrier(workers, timeout=5.0)
 
     def call(_index):
         barrier.wait()

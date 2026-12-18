@@ -180,6 +180,9 @@ def _rounded_rect_perimeter_points(
     return pts
 
 
+_MAX_POLYLINE_STEPS = 10_000
+
+
 def _draw_patterned_polyline(
     draw: ImageDraw.ImageDraw,
     points: list[tuple[float, float]],
@@ -190,16 +193,34 @@ def _draw_patterned_polyline(
     width: int,
 ) -> None:
     """ポリラインを破線・点線パターンで描画する。"""
+    if (
+        not math.isfinite(dash_len)
+        or not math.isfinite(gap_len)
+        or dash_len <= 0
+        or gap_len < 0
+    ):
+        return
     pattern = dash_len + gap_len
-    if pattern <= 0:
+    if not math.isfinite(pattern) or pattern <= 0:
         return
     dist_along = 0.0
+    steps = 0
     for (ax, ay), (bx, by) in zip(points, points[1:]):
+        if not (
+            math.isfinite(ax)
+            and math.isfinite(ay)
+            and math.isfinite(bx)
+            and math.isfinite(by)
+        ):
+            continue
         seg_len = math.hypot(bx - ax, by - ay)
-        if seg_len <= 1e-6:
+        if not math.isfinite(seg_len) or seg_len <= 1e-6:
             continue
         pos = 0.0
         while pos < seg_len - 1e-6:
+            if steps >= _MAX_POLYLINE_STEPS:
+                return
+            steps += 1
             phase = (dist_along + pos) % pattern
             if phase >= pattern - 1e-9:
                 phase = 0.0
@@ -219,9 +240,12 @@ def _draw_patterned_polyline(
                 )
             else:
                 step = min(pattern - phase, seg_len - pos)
-            if step <= 1e-9:
+            if not math.isfinite(step) or step <= 1e-9:
                 break
-            pos += step
+            next_pos = pos + step
+            if next_pos <= pos:
+                break
+            pos = next_pos
         dist_along += seg_len
 
 
@@ -234,15 +258,26 @@ def _draw_dotted_polyline(
     fill: int,
 ) -> None:
     """ポリラインに沿って一定間隔で点を描画する。"""
-    if spacing <= 0:
+    if not math.isfinite(spacing) or spacing <= 0 or not math.isfinite(dot_radius):
         return
     dist_along = 0.0
     next_dot = 0.0
+    steps = 0
     for (ax, ay), (bx, by) in zip(points, points[1:]):
+        if not (
+            math.isfinite(ax)
+            and math.isfinite(ay)
+            and math.isfinite(bx)
+            and math.isfinite(by)
+        ):
+            continue
         seg_len = math.hypot(bx - ax, by - ay)
-        if seg_len <= 1e-6:
+        if not math.isfinite(seg_len) or seg_len <= 1e-6:
             continue
         while next_dot <= dist_along + seg_len + 1e-6:
+            if steps >= _MAX_POLYLINE_STEPS:
+                return
+            steps += 1
             t = max(0.0, min(1.0, (next_dot - dist_along) / seg_len))
             px = ax + (bx - ax) * t
             py = ay + (by - ay) * t
@@ -250,7 +285,10 @@ def _draw_dotted_polyline(
                 (px - dot_radius, py - dot_radius, px + dot_radius, py + dot_radius),
                 fill=fill,
             )
-            next_dot += spacing
+            advanced = next_dot + spacing
+            if advanced <= next_dot:
+                return
+            next_dot = advanced
         dist_along += seg_len
 
 

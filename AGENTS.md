@@ -48,6 +48,21 @@ SSH パイプで転送して `docker load` → `docker compose up` する。
   - `ssh -i ~/.ssh/github root@lxc-data-service.tailfa0d5.ts.net 'docker logs --tail 50 eke-dashboard-db-1'`
 - `.env` やトークンを含む値をコミット・ログ出力しない。
 
+## ローカルテスト・サンプル生成
+
+`deploy.sh` が生成する `eke-dashboard/*:<TAG>` イメージは `linux/amd64` 向けのため、Apple Silicon Mac 上でテストやスクリプト実行に使い回さない。`Makefile` のターゲットを使い、ホストのネイティブアーキテクチャでビルドしつつ `--rm --init` とコンテナ内 `timeout` 付きで実行する（暴走・置き去りコンテナ防止）:
+
+```sh
+make test          # web + collectors/piyolog の pytest を実行
+make test-web      # web の pytest のみ
+make test-piyolog  # collectors/piyolog の pytest のみ
+make sample-web    # web/samples/dashboard-sample.png を再生成
+```
+
+- `web/pytest.ini`・`collectors/piyolog/pytest.ini` で `pytest-timeout`（1 テスト 30 秒）を有効化済み。
+- `web/scripts/generate_sample.py` はデフォルト 30 秒の実行タイムアウト（`--timeout` / `GENERATE_SAMPLE_TIMEOUT_SECONDS` で上書き可）を持つ。
+- 直接 `docker run` する場合も必ず `--rm --init` と `timeout -k 5 <秒> ...` を付けること。
+
 ## Kindle 側デプロイ
 
 脱獄済み Kindle Paperwhite 側のクライアント (`kindle/`) は、USB マウントした Kindle にコピーするだけでデプロイできる。

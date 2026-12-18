@@ -14,8 +14,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 # quack クライアントは httpfs の HTTP 実装を使うため、併せて事前インストールする。
 RUN python -c "import duckdb; con = duckdb.connect(); con.execute('INSTALL quack'); con.execute('INSTALL httpfs'); con.close()"
 
+COPY pytest.ini ./
 COPY src/ ./src/
 COPY tests/ ./tests/
 
-# テストはコマンドを上書きして実行: docker run --rm piyolog-collector python -m pytest tests -q
+# テストはネイティブアーキテクチャでビルドし --rm --init + timeout 付きで実行:
+#   make test-piyolog
+#   docker run --rm --init eke-dashboard/piyolog:local-test timeout -k 5 120 python -m pytest tests -q
 CMD ["python", "-u", "-m", "piyolog_collector.main"]
