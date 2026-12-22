@@ -136,6 +136,57 @@
       vertical-align: middle;
       margin-left: 4px;
     }
+    .chart {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .chart-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 0 2px;
+    }
+    .chart-head .title {
+      font-size: 25px;
+      font-weight: 800;
+    }
+    .chart-head .note {
+      font-size: 16px;
+      font-weight: 600;
+      color: #333;
+    }
+    .chart-card {
+      border: 3px solid #000;
+      border-radius: 10px;
+      padding: 8px 14px 6px;
+      background: #fff;
+    }
+    .chart-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .chart-panel .panel-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #111;
+      margin: 2px 0 0;
+    }
+    .chart-panel .panel-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
     .timeline-head {
       display: flex;
       justify-content: space-between;
@@ -175,7 +226,7 @@
       background: #f1f1f1;
     }
     .row .time {
-      flex: 0 0 74px;
+      flex: 0 0 190px;
       display: flex;
       flex-direction: column;
       align-items: flex-start;
@@ -252,7 +303,7 @@
       gap: 7px;
     }
     .timeline.dense .row .time {
-      flex-basis: 62px;
+      flex-basis: 152px;
     }
     .timeline.dense .row .time .start {
       font-size: 20px;
@@ -353,9 +404,78 @@
       <div class="card-sub">粉ミルクの交換（Custom1）</div>
     </div>
 
+    {% macro chart_panel(title, ticks, attr_name, time_ticks, show_time) %}
+    <div class="chart-panel">
+      <div class="panel-title">{{ title }}</div>
+      <svg class="panel-svg" viewBox="0 0 1000 112" role="img" aria-label="{{ title }}">
+        {% for norm, label in ticks %}
+        <line x1="60" y1="{{ 90 - norm * 80 }}" x2="990" y2="{{ 90 - norm * 80 }}" stroke="#8a8a8a" stroke-width="1"/>
+        <text x="54" y="{{ 95 - norm * 80 }}" font-size="14" text-anchor="end" fill="#333">{{ label }}</text>
+        {% endfor %}
+        {% for norm, label in time_ticks[1:-1] %}
+        <line x1="{{ 60 + norm * 930 }}" y1="10" x2="{{ 60 + norm * 930 }}" y2="90" stroke="#cdcdcd" stroke-width="1"/>
+        {% endfor %}
+        <line x1="60" y1="10" x2="60" y2="90" stroke="#000" stroke-width="2"/>
+        <line x1="60" y1="90" x2="990" y2="90" stroke="#000" stroke-width="2"/>
+        {% for series in data.sensor_chart.series %}
+        {% set pts = series[attr_name] %}
+        {% set color = '#000' if loop.index0 % 2 == 0 else '#333' %}
+        {% if pts | length >= 2 %}
+        <polyline fill="none" stroke="{{ color }}" stroke-width="3"{% if series.style == 'dashed' %} stroke-dasharray="12 7"{% elif series.style == 'dotted' %} stroke-dasharray="3 5"{% elif series.style == 'dashdot' %} stroke-dasharray="12 5 3 5"{% endif %} points="{% for x, y in pts %}{{ '%.1f' | format(60 + x * 930) }},{{ '%.1f' | format(90 - y * 80) }} {% endfor %}"/>
+        {% endif %}
+        {% for x, y in pts %}
+        {% set cx = 60 + x * 930 %}
+        {% set cy = 90 - y * 80 %}
+        {% if series.marker == 'circle' %}<circle cx="{{ '%.1f' | format(cx) }}" cy="{{ '%.1f' | format(cy) }}" r="4" fill="{{ color }}"/>
+        {% elif series.marker == 'square' %}<rect x="{{ '%.1f' | format(cx - 4) }}" y="{{ '%.1f' | format(cy - 4) }}" width="8" height="8" fill="#fff" stroke="{{ color }}" stroke-width="2"/>
+        {% elif series.marker == 'triangle' %}<polygon points="{{ '%.1f' | format(cx) }},{{ '%.1f' | format(cy - 5) }} {{ '%.1f' | format(cx + 5) }},{{ '%.1f' | format(cy + 4) }} {{ '%.1f' | format(cx - 5) }},{{ '%.1f' | format(cy + 4) }}" fill="{{ color }}"/>
+        {% else %}<polygon points="{{ '%.1f' | format(cx) }},{{ '%.1f' | format(cy - 5) }} {{ '%.1f' | format(cx + 5) }},{{ '%.1f' | format(cy) }} {{ '%.1f' | format(cx) }},{{ '%.1f' | format(cy + 5) }} {{ '%.1f' | format(cx - 5) }},{{ '%.1f' | format(cy) }}" fill="#fff" stroke="{{ color }}" stroke-width="2"/>
+        {% endif %}
+        {% endfor %}
+        {% endfor %}
+        {% if show_time %}
+        {% for norm, label in time_ticks %}
+        {% if norm <= 0.001 %}
+        <text x="60" y="108" font-size="14" text-anchor="start" fill="#333">{{ label }}</text>
+        {% elif norm >= 0.999 %}
+        <text x="990" y="108" font-size="14" text-anchor="end" fill="#333">{{ label }}</text>
+        {% else %}
+        <text x="{{ 60 + norm * 930 }}" y="108" font-size="14" text-anchor="middle" fill="#333">{{ label }}</text>
+        {% endif %}
+        {% endfor %}
+        {% endif %}
+      </svg>
+    </div>
+    {% endmacro %}
+
+    <section class="chart">
+      <div class="chart-head">
+        <div class="title">室内温湿度の推移（直近12時間）</div>
+        <div class="note">{% if data.sensor_chart.is_mock %}仮データ（実測値なし）{% else %}実測値{% endif %}</div>
+      </div>
+      <div class="chart-card">
+        <div class="chart-legend">
+          {% for series in data.sensor_chart.series %}
+          <span class="legend-item">
+            <svg width="36" height="14" viewBox="0 0 36 14" aria-hidden="true">
+              <line x1="0" y1="7" x2="36" y2="7" stroke="#000" stroke-width="3"{% if series.style == 'dashed' %} stroke-dasharray="10 6"{% elif series.style == 'dotted' %} stroke-dasharray="2 5"{% elif series.style == 'dashdot' %} stroke-dasharray="12 4 2 4"{% endif %}/>
+              {% if series.marker == 'circle' %}<circle cx="18" cy="7" r="4" fill="#000"/>
+              {% elif series.marker == 'square' %}<rect x="14" y="3" width="8" height="8" fill="#fff" stroke="#000" stroke-width="2"/>
+              {% elif series.marker == 'triangle' %}<polygon points="18,2 23,12 13,12" fill="#000"/>
+              {% else %}<polygon points="18,2 24,7 18,12 12,7" fill="#fff" stroke="#000" stroke-width="2"/>{% endif %}
+            </svg>
+            {{ series.label }}
+          </span>
+          {% endfor %}
+        </div>
+        {{ chart_panel('温度 (℃)', data.sensor_chart.temp_ticks, 'temp_points', data.sensor_chart.time_ticks, false) }}
+        {{ chart_panel('湿度 (%)', data.sensor_chart.humidity_ticks, 'humidity_points', data.sensor_chart.time_ticks, true) }}
+      </div>
+    </section>
+
     <div class="timeline-head">
       <div class="title">直近24時間のタイムライン</div>
-      <div class="note">新しい順 ／ {{ data.rows | length }}件</div>
+      <div class="note">新しい順 ／ {{ data.rows | length }}件{% if data.rows_total > data.rows | length %}（全{{ data.rows_total }}件）{% endif %}</div>
     </div>
 
     {% if data.error_message %}

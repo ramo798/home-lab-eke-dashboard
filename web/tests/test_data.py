@@ -98,7 +98,7 @@ def test_load_dashboard_data_with_in_memory_db(web_config, memory_conn):
 
     sleep_rows = [r for r in data.rows if r.badge == "睡眠" and not r.memo]
     assert len(sleep_rows) == 1
-    assert sleep_rows[0].time_label == "02:00"
+    assert sleep_rows[0].time_label == "12/16 02:00"
     assert sleep_rows[0].sub_time_label == "→ 03:30"
     assert sleep_rows[0].value == "1時間30分"
 
@@ -288,3 +288,181 @@ def test_repository_uses_injected_connect_and_now(web_config, memory_conn):
     data = repo.fetch()
     assert data.milk_total_label == "80 ml"
     assert data.error_message is None
+
+
+def test_timeline_rows_include_date_and_are_truncated_to_fit(web_config, memory_conn):
+    from zoneinfo import ZoneInfo
+
+    from kindle_web.storage import PiyologRecord
+
+    def record(i, minutes_ago):
+        return PiyologRecord(
+            event_id=f"e{i}",
+            recorded_at=NOW - timedelta(minutes=minutes_ago),
+            event_type="Pee",
+            numeric_value=None,
+            unit=None,
+            memo=None,
+            raw_json="{}",
+        )
+
+    # 非 dense（48px 行）: 600px に 12 行まで
+    records_15 = [record(i, i * 10) for i in range(15)]
+    data = build_dashboard_data(
+        records_15,
+        None,
+        now=NOW,
+        tz=ZoneInfo("Asia/Tokyo"),
+        display_tz="Asia/Tokyo",
+    )
+    assert data.dense is False
+    assert data.rows_total == 15
+    assert len(data.rows) == 12
+    # 新しい順で先頭 12 件だけ残る
+    assert data.rows[0].time_label == "12/16 16:30"
+    assert data.rows[-1].time_label == "12/16 14:40"
+    for row in data.rows:
+        assert len(row.time_label) == 11
+        assert row.time_label[2] == "/" and row.time_label[5] == " "
+
+    # dense（33px 行）: 600px に 18 行まで
+    records_25 = [record(i, i * 5) for i in range(25)]
+    dense_data = build_dashboard_data(
+        records_25,
+        None,
+        now=NOW,
+        tz=ZoneInfo("Asia/Tokyo"),
+        display_tz="Asia/Tokyo",
+    )
+    assert dense_data.dense is True
+    assert dense_data.rows_total == 25
+    assert len(dense_data.rows) == 18
+
+
+def test_sleep_crossing_midnight_shows_end_date():
+    from zoneinfo import ZoneInfo
+
+    from kindle_web.storage import PiyologRecord
+
+    def rec(event_id, when, event_type):
+        return PiyologRecord(
+            event_id=event_id,
+            recorded_at=when,
+            event_type=event_type,
+            numeric_value=None,
+            unit=None,
+            memo=None,
+            raw_json="{}",
+        )
+
+    # JST 12/15 23:50 就寝 → 12/16 00:20 起床
+    records = [
+        rec("s", _jst(2026, 12, 15, 23, 50), "Sleep"),
+        rec("w", _jst(2026, 12, 16, 0, 20), "WakeUp"),
+    ]
+    data = build_dashboard_data(
+        records,
+        None,
+        now=NOW,
+        tz=ZoneInfo("Asia/Tokyo"),
+        display_tz="Asia/Tokyo",
+    )
+    assert len(data.rows) == 1
+    assert data.rows[0].time_label == "12/15 23:50"
+    assert data.rows[0].sub_time_label == "→ 12/16 00:20"
+
+
+def test_sensor_chart_uses_mock_when_no_readings(web_config, memory_conn):
+    data = load_dashboard_data(web_config, conn=memory_conn, now=NOW)
+
+    chart = data.sensor_chart
+    assert chart.is_mock is True
+    assert len(chart.series) == 2
+    labels = [s.label for s in chart.series]
+    assert labels == ["寝室", "リビング"]
+    assert chart.series[0].style != chart.series[1].style
+    assert chart.series[0].marker != chart.series[1].marker
+    for series in chart.series:
+        assert len(series.temp_points) == 25
+        assert len(series.humidity_points) == 25
+        for x, y in series.temp_points + series.humidity_points:
+            assert 0.0 <= x <= 1.0
+            assert 0.0 <= y <= 1.0
+    # 時刻軸は Asia/Tokyo（NOW = JST 16:30、12 時間前 = JST 04:30）
+    assert chart.time_ticks[0][1] == "04:30"
+    assert chart.time_ticks[-1][1] == "16:30"
+    assert chart.temp_ticks[0][1].endswith("℃")
+    assert chart.humidity_ticks[-1][1].endswith("%")
+
+
+def test_sensor_chart_uses_real_readings_per_device(web_config, memory_conn):
+    # 12h 窓内の 2 台（bedroom / living）
+    insert_sensor(memory_conn, NOW - timedelta(hours=6), "bedroom", 22.0, 50.0)
+    insert_sensor(memory_conn, NOW - timedelta(hours=1), "bedroom", 24.0, 46.0)
+    insert_sensor(memory_conn, NOW - timedelta(hours=5), "living", 25.0, 40.0)
+    insert_sensor(memory_conn, NOW - timedelta(minutes=30), "living", 26.0, 42.0)
+    # 12h より古いデータは除外される
+    insert_sensor(memory_conn, NOW - timedelta(hours=13), "bedroom", 10.0, 90.0)
+
+    data = load_dashboard_data(web_config, conn=memory_conn, now=NOW)
+
+    chart = data.sensor_chart
+    assert chart.is_mock is False
+    assert [s.device_id for s in chart.series] == ["bedroom", "living"]
+    bedroom, living = chart.series
+    assert len(bedroom.temp_points) == 2
+    assert len(living.temp_points) == 2
+    # 古い 10℃ は含まれない（最低気温は 22℃ 付近）
+    assert chart.temp_min <= 22.0
+    assert chart.temp_max >= 26.0
+    # 時刻順に並び、x が単調増加
+    xs = [x for x, _ in bedroom.temp_points]
+    assert xs == sorted(xs)
+    assert bedroom.temp_points[0][1] < bedroom.temp_points[1][1]  # 22℃ → 24℃
+    # 湿度は温度とは独立したスケール
+    assert chart.humidity_max >= 50.0
+    assert chart.humidity_min <= 40.0
+
+
+def test_event_type_labels_are_japanese_with_unknown_fallback():
+    from zoneinfo import ZoneInfo
+
+    from kindle_web.storage import PiyologRecord
+
+    types = [
+        "Formula",
+        "BreastFeeding",
+        "ExpressedBreastMilk",
+        "Pee",
+        "Poop",
+        "Custom1",
+        "Sleep",
+        "WakeUp",
+        "Weight",
+        "SomeNewType",
+    ]
+    records = [
+        PiyologRecord(
+            event_id=f"e{i}",
+            recorded_at=NOW - timedelta(minutes=i * 5),
+            event_type=event_type,
+            numeric_value=100.0 if event_type == "Formula" else None,
+            unit="ml" if event_type == "Formula" else None,
+            memo=None,
+            raw_json="{}",
+        )
+        for i, event_type in enumerate(types)
+    ]
+    data = build_dashboard_data(
+        records,
+        None,
+        now=NOW,
+        tz=ZoneInfo("Asia/Tokyo"),
+        display_tz="Asia/Tokyo",
+    )
+    badges = {r.badge for r in data.rows}
+    for expected in ("ミルク", "母乳", "搾母乳", "おしっこ", "うんち", "ミルトン", "睡眠", "起床", "体重"):
+        assert expected in badges
+    assert "SomeNewType" in badges
+    formula_row = next(r for r in data.rows if r.badge == "ミルク")
+    assert formula_row.value == "100 ml"

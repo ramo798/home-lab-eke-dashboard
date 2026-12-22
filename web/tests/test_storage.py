@@ -66,3 +66,50 @@ def test_fetch_last_milk_change_returns_utc_and_none():
         assert result == datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
     finally:
         conn.close()
+
+
+def test_fetch_sensor_history_filters_window_and_orders():
+    import duckdb
+
+    from kindle_web.storage import (
+        SensorSample,
+        default_queries_dir,
+        fetch_sensor_history,
+        load_query,
+    )
+
+    conn = duckdb.connect()
+    try:
+        conn.execute(
+            """
+            CREATE TABLE sensor_readings (
+                recorded_at TIMESTAMPTZ, device_id VARCHAR,
+                temperature_c DOUBLE, humidity_pct DOUBLE
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO sensor_readings VALUES "
+            "('2026-12-16 06:30:00+00', 'living', 25.0, 44.0),"
+            "('2026-12-15 20:00:00+00', 'bedroom', 23.0, 50.0),"
+            "('2026-12-16 05:00:00+00', 'bedroom', 24.0, 48.0),"
+            "('2026-12-15 18:00:00+00', 'bedroom', 1.0, 99.0)"
+        )
+        query = load_query(default_queries_dir(), "sensor_history.sql")
+        samples = fetch_sensor_history(
+            conn,
+            table="sensor_readings",
+            since=datetime(2026, 12, 15, 19, 30, tzinfo=timezone.utc),
+            until=datetime(2026, 12, 16, 7, 30, tzinfo=timezone.utc),
+            query_text=query,
+        )
+        assert all(isinstance(s, SensorSample) for s in samples)
+        assert [(s.device_id, s.recorded_at.hour) for s in samples] == [
+            ("bedroom", 20),
+            ("bedroom", 5),
+            ("living", 6),
+        ]
+        assert samples[0].temperature_c == 23.0
+        assert samples[0].recorded_at.tzinfo is not None
+    finally:
+        conn.close()

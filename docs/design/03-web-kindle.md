@@ -104,6 +104,7 @@ DuckDB (quack) ── SQL ──▶ DashboardData ──┬── Pillow (ImageD
 - クエリは `web/queries/*.sql` に分離し、`{table}` / `{since}` / `{until}` を検証・エスケープ済みリテラルで置換して実行する。
   - `recent_events.sql`: `piyolog_events` から `recorded_at` が直近 24 時間（`now-24h` 〜 `now`, UTC で比較）のイベントを時刻昇順で取得（`event_id`, `recorded_at`, `event_type`, `numeric_value`, `unit`, `memo`, `raw_json`）。
   - `latest_sensor.sql`: `sensor_readings` の最新 1 件（`recorded_at DESC LIMIT 1`）を取得。
+  - `sensor_history.sql`: 直近 12 時間（UTC で比較）の `sensor_readings` を `device_id` 別・時刻昇順で取得し、ダッシュボードの温湿度推移グラフ（計測器 2 台、温度・湿度別パネル）に使う。実データがなければ仮系列へフォールバック。
   - `latest_milk_change.sql`: `piyolog_events` のうち `event_type = 'Custom1'`（ミルトン＝粉ミルクの交換）の最新 `recorded_at` を取得（24 時間窓外も対象、なければ NULL → 「記録なし」）。
 - `load_dashboard_data(config, conn=..., now=...)`：
   1. 接続エラー・イベント取得エラーは捕捉して scrub 済み `error_message` に変換（例外を外へ出さない）。

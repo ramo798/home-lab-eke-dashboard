@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,18 +26,27 @@ from kindle_web.config import (
 from kindle_web.storage import (
     PiyologRecord,
     SensorReading,
+    SensorSample,
     StorageError,
     connect_quack,
     default_queries_dir,
     fetch_last_milk_change,
     fetch_latest_sensor,
     fetch_recent_events,
+    fetch_sensor_history,
     load_query,
 )
 
 logger = logging.getLogger(__name__)
 
 WINDOW = timedelta(hours=24)
+SENSOR_WINDOW = timedelta(hours=12)
+
+#: タイムラインの表示高（基準 1072×1448 の px）。この高さに収まる行数だけ表示する。
+TIMELINE_MAX_HEIGHT_PX = 600
+TIMELINE_ROW_HEIGHT_PX = 48
+TIMELINE_DENSE_ROW_HEIGHT_PX = 33
+DENSE_ROW_THRESHOLD = 20
 
 EVENT_LABELS: dict[str, str] = {
     "Formula": "ミルク",
@@ -52,6 +62,8 @@ EVENT_LABELS: dict[str, str] = {
     "MedicineInjection": "薬",
     "Bath": "お風呂",
     "Pump": "搾乳",
+    "ExpressedBreastMilk": "搾母乳",
+    "Custom1": "ミルトン",
     "Memo": "メモ",
 }
 
@@ -138,6 +150,47 @@ class SensorDisplay:
 
 
 @dataclass(frozen=True)
+class SensorChartSeries:
+    """グラフ 1 系列（計測器 1 台）分の正規化座標。
+
+    座標は ``(x, y)`` ともに 0.0〜1.0。``y=0`` が軸の下限、``y=1`` が上限。
+    """
+
+    device_id: str
+    label: str
+    style: str  # solid / dashed / dotted / dashdot
+    marker: str  # circle / square / triangle / diamond
+    temp_points: tuple[tuple[float, float], ...]
+    humidity_points: tuple[tuple[float, float], ...]
+
+
+@dataclass(frozen=True)
+class SensorChart:
+    """室内温湿度の 12 時間推移グラフ用データ。"""
+
+    series: tuple[SensorChartSeries, ...]
+    temp_min: float
+    temp_max: float
+    humidity_min: float
+    humidity_max: float
+    temp_ticks: tuple[tuple[float, str], ...]
+    humidity_ticks: tuple[tuple[float, str], ...]
+    time_ticks: tuple[tuple[float, str], ...]
+    is_mock: bool
+
+
+_SERIES_STYLES = ("solid", "dashed", "dotted", "dashdot")
+_SERIES_MARKERS = ("circle", "square", "triangle", "diamond")
+
+#: 実データがないときにグラフへ表示する仮系列
+#: (device_id, temp_base, temp_amp, temp_phase, humidity_base, humidity_amp, humidity_phase)
+_MOCK_SENSOR_SPECS = (
+    ("寝室", 23.4, 1.1, 0.0, 50.0, 4.5, 0.0),
+    ("リビング", 25.2, 1.4, 1.1, 44.0, 3.5, 0.8),
+)
+
+
+@dataclass(frozen=True)
 class DashboardData:
     """テンプレートへ渡すダッシュボード全体の表示用データ。"""
 
@@ -154,9 +207,11 @@ class DashboardData:
     diaper_detail_label: str
     milk_change_label: str
     sensor: SensorDisplay
+    sensor_chart: SensorChart
     error_message: Optional[str] = None
     is_empty: bool = False
     dense: bool = False
+    rows_total: int = 0
 
 
 def _fmt_number(value: float) -> str:
@@ -265,7 +320,7 @@ def _event_row(record: PiyologRecord, tz: ZoneInfo) -> TimelineRow:
     raw = _parse_raw_json(record.raw_json)
     event_type = record.event_type or "不明"
     return TimelineRow(
-        time_label=local_time.strftime("%H:%M"),
+        time_label=local_time.strftime("%m/%d %H:%M"),
         sub_time_label="",
         badge=EVENT_LABELS.get(event_type, event_type),
         value=_format_value(record, raw),
@@ -304,9 +359,15 @@ def _sleep_row(
         memos.append(sleep_record.memo.strip())
     if wake_record is not None and wake_record.memo and wake_record.memo.strip():
         memos.append(wake_record.memo.strip())
+    if ongoing:
+        sub_time_label = "→ 就寝中"
+    elif end_local.date() != start_local.date():
+        sub_time_label = f"→ {end_local.strftime('%m/%d %H:%M')}"
+    else:
+        sub_time_label = f"→ {end_local.strftime('%H:%M')}"
     return TimelineRow(
-        time_label=start_local.strftime("%H:%M"),
-        sub_time_label="→ 就寝中" if ongoing else f"→ {end_local.strftime('%H:%M')}",
+        time_label=start_local.strftime("%m/%d %H:%M"),
+        sub_time_label=sub_time_label,
         badge="睡眠",
         value=_format_duration(duration),
         memo=" ／ ".join(memos),
@@ -412,6 +473,177 @@ def _build_sensor_display(reading: Optional[SensorReading], tz: ZoneInfo) -> Sen
     )
 
 
+def _nice_bounds(values: list[float], step: float) -> tuple[float, float]:
+    """値域を ``step`` 刻みの切りのよい下限・上限へ広げる（目盛中央をきれいにする）。"""
+    lo = math.floor(min(values) / step) * step
+    hi = math.ceil(max(values) / step) * step
+    steps = round((hi - lo) / step)
+    if steps < 2:
+        hi = lo + 2 * step
+    elif steps % 2 == 1:
+        hi += step
+    return lo, hi
+
+
+def _format_temp_tick(value: float) -> str:
+    if abs(value - round(value)) < 1e-6:
+        return f"{int(round(value))}℃"
+    return f"{value:.1f}℃"
+
+
+def _mock_sensor_samples(now: datetime) -> list[SensorSample]:
+    """実データがないときに表示する仮の 12 時間系列（30 分刻み、25 点）。"""
+    start = now - SENSOR_WINDOW
+    count = 24  # 30 分刻みで 12 時間 → 25 点
+    samples: list[SensorSample] = []
+    for (
+        device_id,
+        temp_base,
+        temp_amp,
+        temp_phase,
+        hum_base,
+        hum_amp,
+        hum_phase,
+    ) in _MOCK_SENSOR_SPECS:
+        for i in range(count + 1):
+            frac = i / count
+            angle = 2.0 * math.pi * frac
+            ts = start + SENSOR_WINDOW * frac
+            temperature = temp_base + temp_amp * math.sin(angle + temp_phase)
+            humidity = hum_base + hum_amp * math.sin(angle + hum_phase)
+            samples.append(
+                SensorSample(
+                    recorded_at=ts,
+                    device_id=device_id,
+                    temperature_c=round(temperature, 1),
+                    humidity_pct=round(humidity, 1),
+                )
+            )
+    return samples
+
+
+def build_sensor_chart(
+    samples: list[SensorSample], *, now: datetime, tz: ZoneInfo
+) -> SensorChart:
+    """計測器別の温湿度系列を 12 時間グラフ用に正規化する。
+
+    実データがなければ仮系列（``is_mock=True``）へフォールバックする。
+    """
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    end = now.astimezone(timezone.utc)
+    start = end - SENSOR_WINDOW
+    span = (end - start).total_seconds() or 1.0
+
+    grouped: dict[str, list[SensorSample]] = {}
+    for sample in samples:
+        if sample.recorded_at < start or sample.recorded_at > end:
+            continue
+        if sample.temperature_c is None and sample.humidity_pct is None:
+            continue
+        key = sample.device_id or "sensor"
+        grouped.setdefault(key, []).append(sample)
+
+    raw_series: list[tuple[str, list[SensorSample]]] = []
+    for device_id in sorted(grouped):
+        points = sorted(grouped[device_id], key=lambda s: s.recorded_at)
+        if points:
+            raw_series.append((device_id, points))
+
+    is_mock = not raw_series
+    if is_mock:
+        mock_grouped: dict[str, list[SensorSample]] = {}
+        for sample in _mock_sensor_samples(end):
+            mock_grouped.setdefault(sample.device_id, []).append(sample)
+        raw_series = [(device_id, mock_grouped[device_id]) for device_id in mock_grouped]
+
+    temps = [
+        s.temperature_c
+        for _, pts in raw_series
+        for s in pts
+        if s.temperature_c is not None
+    ]
+    hums = [
+        s.humidity_pct
+        for _, pts in raw_series
+        for s in pts
+        if s.humidity_pct is not None
+    ]
+
+    if temps:
+        temp_step = 1.0 if max(temps) - min(temps) <= 12.0 else 2.0
+        temp_min, temp_max = _nice_bounds(temps, temp_step)
+    else:
+        temp_step = 5.0
+        temp_min, temp_max = 0.0, 40.0
+
+    if hums:
+        hum_step = 5.0 if max(hums) - min(hums) <= 40.0 else 10.0
+        hum_min, hum_max = _nice_bounds(hums, hum_step)
+    else:
+        hum_step = 10.0
+        hum_min, hum_max = 0.0, 100.0
+
+    temp_span = (temp_max - temp_min) or 1.0
+    hum_span = (hum_max - hum_min) or 1.0
+
+    series: list[SensorChartSeries] = []
+    for index, (device_id, pts) in enumerate(raw_series):
+        temp_points: list[tuple[float, float]] = []
+        hum_points: list[tuple[float, float]] = []
+        for sample in pts:
+            x = (sample.recorded_at - start).total_seconds() / span
+            x = min(1.0, max(0.0, x))
+            if sample.temperature_c is not None:
+                y = (sample.temperature_c - temp_min) / temp_span
+                temp_points.append((x, min(1.0, max(0.0, y))))
+            if sample.humidity_pct is not None:
+                y = (sample.humidity_pct - hum_min) / hum_span
+                hum_points.append((x, min(1.0, max(0.0, y))))
+        series.append(
+            SensorChartSeries(
+                device_id=device_id,
+                label=device_id or f"計測器{index + 1}",
+                style=_SERIES_STYLES[index % len(_SERIES_STYLES)],
+                marker=_SERIES_MARKERS[index % len(_SERIES_MARKERS)],
+                temp_points=tuple(temp_points),
+                humidity_points=tuple(hum_points),
+            )
+        )
+
+    temp_mid = (temp_min + temp_max) / 2.0
+    hum_mid = (hum_min + hum_max) / 2.0
+    temp_ticks = (
+        (0.0, _format_temp_tick(temp_min)),
+        (0.5, _format_temp_tick(temp_mid)),
+        (1.0, _format_temp_tick(temp_max)),
+    )
+    humidity_ticks = (
+        (0.0, f"{hum_min:.0f}%"),
+        (0.5, f"{hum_mid:.0f}%"),
+        (1.0, f"{hum_max:.0f}%"),
+    )
+    time_ticks = tuple(
+        (
+            i / 4.0,
+            (start + SENSOR_WINDOW * (i / 4.0)).astimezone(tz).strftime("%H:%M"),
+        )
+        for i in range(5)
+    )
+
+    return SensorChart(
+        series=tuple(series),
+        temp_min=temp_min,
+        temp_max=temp_max,
+        humidity_min=hum_min,
+        humidity_max=hum_max,
+        temp_ticks=temp_ticks,
+        humidity_ticks=humidity_ticks,
+        time_ticks=time_ticks,
+        is_mock=is_mock,
+    )
+
+
 def build_dashboard_data(
     records: list[PiyologRecord],
     sensor_reading: Optional[SensorReading],
@@ -421,6 +653,7 @@ def build_dashboard_data(
     display_tz: str,
     error_message: Optional[str] = None,
     last_milk_change: Optional[datetime] = None,
+    sensor_history: Optional[list[SensorSample]] = None,
 ) -> DashboardData:
     """取得済みレコードからテンプレート用の ``DashboardData`` を構築する。"""
     if now.tzinfo is None:
@@ -430,6 +663,11 @@ def build_dashboard_data(
     today = local_now.date()
 
     rows = build_timeline_rows(records, now=now, tz=tz)
+    rows_total = len(rows)
+    dense = rows_total > DENSE_ROW_THRESHOLD
+    row_height = TIMELINE_DENSE_ROW_HEIGHT_PX if dense else TIMELINE_ROW_HEIGHT_PX
+    max_rows = max(1, TIMELINE_MAX_HEIGHT_PX // row_height)
+    rows = rows[:max_rows]
 
     feed_records = [r for r in records if r.event_type in FEED_TYPES]
     if feed_records:
@@ -471,6 +709,7 @@ def build_dashboard_data(
         milk_change_label = "記録なし"
 
     sensor = _build_sensor_display(sensor_reading, tz)
+    sensor_chart = build_sensor_chart(sensor_history or [], now=now, tz=tz)
     weekday = _WEEKDAYS_JA[local_now.weekday()]
     date_label = f"{local_now.month}月{local_now.day}日"
     updated_label = local_now.strftime("%H:%M")
@@ -489,9 +728,11 @@ def build_dashboard_data(
         diaper_detail_label=diaper_detail_label,
         milk_change_label=milk_change_label,
         sensor=sensor,
+        sensor_chart=sensor_chart,
         error_message=error_message,
         is_empty=(not rows and not error_message),
-        dense=(len(rows) > 20),
+        dense=dense,
+        rows_total=rows_total,
     )
 
 
@@ -521,6 +762,7 @@ def load_dashboard_data(
     opened_conn = None
     records: list[PiyologRecord] = []
     sensor_reading: Optional[SensorReading] = None
+    sensor_history: list[SensorSample] = []
     last_milk_change: Optional[datetime] = None
     error_message: Optional[str] = None
 
@@ -566,6 +808,23 @@ def load_dashboard_data(
                     config.scrub(str(exc)),
                 )
             try:
+                history_query = load_query(qdir, "sensor_history.sql")
+                sensor_history = fetch_sensor_history(
+                    active_conn,
+                    table=config.sensor_table,
+                    since=now_utc - SENSOR_WINDOW,
+                    until=now_utc,
+                    query_text=history_query,
+                    scrub=config.scrub,
+                )
+            except Exception as exc:  # noqa: BLE001 - 履歴未実装は仮グラフへ
+                sensor_history = []
+                logger.info(
+                    "sensor history unavailable, using mock: %s: %s",
+                    type(exc).__name__,
+                    config.scrub(str(exc)),
+                )
+            try:
                 milk_change_query = load_query(qdir, "latest_milk_change.sql")
                 last_milk_change = fetch_last_milk_change(
                     active_conn,
@@ -598,6 +857,7 @@ def load_dashboard_data(
         display_tz=config.display_tz,
         error_message=error_message,
         last_milk_change=last_milk_change,
+        sensor_history=sensor_history,
     )
     if error_message is not None:
         # error_message は scrub 済みだが、念のため最終防護線を通す
