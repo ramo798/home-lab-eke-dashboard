@@ -219,3 +219,25 @@ def test_render_png_with_real_sensor_chart(sample_data):
     png = renderer.render_png(data)
     width, height, bit_depth, color_type = _png_header(png)
     assert (width, height, bit_depth, color_type) == (1072, 1448, 8, 0)
+
+
+def test_render_header_shows_kindle_battery(sample_data):
+    from dataclasses import replace
+
+    renderer = DashboardRenderer(width=1072, height=1448)
+    default_html = renderer.render_html(sample_data())
+    assert "Kindle バッテリー" in default_html
+    assert "電池 --%" in default_html
+
+    data = replace(sample_data(), kindle_battery_label="電池 85%")
+    html = renderer.render_html(data)
+    assert "電池 85%" in html
+
+    png = renderer.render_png(data)
+    width, height, bit_depth, color_type = _png_header(png)
+    assert (width, height, bit_depth, color_type) == (1072, 1448, 8, 0)
+    with Image.open(io.BytesIO(png)) as image:
+        header_region = image.crop((500, 20, 1040, 110))
+        low, high = header_region.getextrema()
+        assert low < 60
+        assert high > 220

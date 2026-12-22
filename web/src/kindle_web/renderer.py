@@ -484,13 +484,43 @@ def _draw_header(
     draw.text((x1, y_right), data.display_tz, font=f_tz, fill=COLOR_MUTED, anchor="ra")
     right_bottom = y_right + round(18 * s)
 
-    # 左側（日付＋曜日、下揃え）
+    # 左側（日付＋曜日、下揃え）用の幅を先に測る
     f_date = fonts.bold(44)
     f_weekday = fonts.bold(30)
-    baseline_y = right_bottom - round(6 * s)
     date_text = data.date_label
-    draw.text((x0, baseline_y), date_text, font=f_date, fill=COLOR_BLACK, anchor="ls")
     date_w = draw.textlength(date_text, font=f_date)
+
+    # Kindle 本体のバッテリー残量（「最終更新」の左隣、右揃え）
+    right_w = max(
+        draw.textlength("最終更新", font=f_label),
+        draw.textlength(data.updated_label, font=f_time),
+        draw.textlength(data.display_tz, font=f_tz),
+    )
+    batt_right = x1 - right_w - round(26 * s)
+    max_batt_w = batt_right - (x0 + date_w + round(90 * s))
+    if max_batt_w > round(80 * s):
+        f_batt_label = fonts.bold(17)
+        f_batt_value = fonts.bold(24)
+        draw.text(
+            (batt_right, y0 + round(2 * s)),
+            "Kindle バッテリー",
+            font=f_batt_label,
+            fill=COLOR_TEXT_SUB,
+            anchor="ra",
+        )
+        batt_text = _truncate_text(
+            draw, data.kindle_battery_label, f_batt_value, max_batt_w
+        )
+        draw.text(
+            (batt_right, y0 + round(25 * s)),
+            batt_text,
+            font=f_batt_value,
+            fill=COLOR_BLACK,
+            anchor="ra",
+        )
+
+    baseline_y = right_bottom - round(6 * s)
+    draw.text((x0, baseline_y), date_text, font=f_date, fill=COLOR_BLACK, anchor="ls")
     draw.text(
         (x0 + date_w + round(6 * s), baseline_y),
         f"({data.weekday_label})",

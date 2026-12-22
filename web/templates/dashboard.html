@@ -53,6 +53,22 @@
       text-align: right;
       line-height: 1.1;
     }
+    .kindle-battery {
+      margin-left: auto;
+      margin-right: 26px;
+      text-align: right;
+      line-height: 1.1;
+    }
+    .kindle-battery .label {
+      font-size: 17px;
+      font-weight: 600;
+      color: #222;
+    }
+    .kindle-battery .value {
+      font-size: 24px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
     .updated .label {
       font-size: 17px;
       font-weight: 600;
@@ -365,6 +381,10 @@
   <div class="page">
     <header class="top">
       <div class="date">{{ data.date_label }}<span class="weekday">({{ data.weekday_label }})</span></div>
+      <div class="kindle-battery">
+        <div class="label">Kindle バッテリー</div>
+        <div class="value">{{ data.kindle_battery_label }}</div>
+      </div>
       <div class="updated">
         <div class="label">最終更新</div>
         <div class="time">{{ data.updated_label }}</div>

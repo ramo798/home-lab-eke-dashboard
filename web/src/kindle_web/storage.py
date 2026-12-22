@@ -263,3 +263,4 @@ def fetch_sensor_history(
             )
         )
     return samples
+

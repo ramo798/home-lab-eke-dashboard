@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -179,6 +180,7 @@ class SensorChart:
     is_mock: bool
 
 
+
 _SERIES_STYLES = ("solid", "dashed", "dotted", "dashdot")
 _SERIES_MARKERS = ("circle", "square", "triangle", "diamond")
 
@@ -208,6 +210,7 @@ class DashboardData:
     milk_change_label: str
     sensor: SensorDisplay
     sensor_chart: SensorChart
+    kindle_battery_label: str
     error_message: Optional[str] = None
     is_empty: bool = False
     dense: bool = False
@@ -654,6 +657,7 @@ def build_dashboard_data(
     error_message: Optional[str] = None,
     last_milk_change: Optional[datetime] = None,
     sensor_history: Optional[list[SensorSample]] = None,
+    kindle_battery_pct: Optional[float] = None,
 ) -> DashboardData:
     """取得済みレコードからテンプレート用の ``DashboardData`` を構築する。"""
     if now.tzinfo is None:
@@ -710,6 +714,10 @@ def build_dashboard_data(
 
     sensor = _build_sensor_display(sensor_reading, tz)
     sensor_chart = build_sensor_chart(sensor_history or [], now=now, tz=tz)
+    if kindle_battery_pct is not None:
+        kindle_battery_label = f"電池 {kindle_battery_pct:.0f}%"
+    else:
+        kindle_battery_label = "電池 --%"
     weekday = _WEEKDAYS_JA[local_now.weekday()]
     date_label = f"{local_now.month}月{local_now.day}日"
     updated_label = local_now.strftime("%H:%M")
@@ -729,11 +737,32 @@ def build_dashboard_data(
         milk_change_label=milk_change_label,
         sensor=sensor,
         sensor_chart=sensor_chart,
+        kindle_battery_label=kindle_battery_label,
         error_message=error_message,
         is_empty=(not rows and not error_message),
         dense=dense,
         rows_total=rows_total,
     )
+
+
+class KindleBatteryStore:
+    """Kindle クライアントから報告された本体バッテリー残量（%）の最新値を保持する。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pct: Optional[float] = None
+
+    def update(self, pct: float) -> bool:
+        """残量（0〜100）を更新し、表示が変わる程度に変化したら True を返す。"""
+        value = max(0.0, min(100.0, float(pct)))
+        with self._lock:
+            changed = self._pct is None or abs(self._pct - value) >= 0.5
+            self._pct = value
+            return changed
+
+    def get(self) -> Optional[float]:
+        with self._lock:
+            return self._pct
 
 
 def load_dashboard_data(
@@ -743,6 +772,7 @@ def load_dashboard_data(
     now: Optional[datetime] = None,
     queries_dir: Optional[Path | str] = None,
     connect_fn: Optional[Callable[[WebConfig], duckdb.DuckDBPyConnection]] = None,
+    kindle_battery_pct: Optional[float] = None,
 ) -> DashboardData:
     """DuckDB からデータを取得して ``DashboardData`` を返す。
 
@@ -858,6 +888,7 @@ def load_dashboard_data(
         error_message=error_message,
         last_milk_change=last_milk_change,
         sensor_history=sensor_history,
+        kindle_battery_pct=kindle_battery_pct,
     )
     if error_message is not None:
         # error_message は scrub 済みだが、念のため最終防護線を通す
@@ -880,16 +911,25 @@ class DashboardRepository:
         connect_fn: Optional[Callable[[WebConfig], duckdb.DuckDBPyConnection]] = None,
         now_fn: Optional[Callable[[], datetime]] = None,
         queries_dir: Optional[Path | str] = None,
+        battery_store: Optional[KindleBatteryStore] = None,
     ) -> None:
         self._config = config
         self._connect_fn = connect_fn
         self._now_fn = now_fn
         self._queries_dir = queries_dir
+        self._battery_store = battery_store
+
+    def set_battery_store(self, battery_store: KindleBatteryStore) -> None:
+        self._battery_store = battery_store
 
     def fetch(self) -> DashboardData:
+        battery_pct = (
+            self._battery_store.get() if self._battery_store is not None else None
+        )
         return load_dashboard_data(
             self._config,
             now=self._now_fn() if self._now_fn is not None else None,
             queries_dir=self._queries_dir,
             connect_fn=self._connect_fn,
+            kindle_battery_pct=battery_pct,
         )

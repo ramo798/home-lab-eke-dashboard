@@ -466,3 +466,51 @@ def test_event_type_labels_are_japanese_with_unknown_fallback():
     assert "SomeNewType" in badges
     formula_row = next(r for r in data.rows if r.badge == "ミルク")
     assert formula_row.value == "100 ml"
+
+
+def test_kindle_battery_label_defaults_to_placeholder():
+    from zoneinfo import ZoneInfo
+
+    data = build_dashboard_data(
+        [],
+        None,
+        now=NOW,
+        tz=ZoneInfo("Asia/Tokyo"),
+        display_tz="Asia/Tokyo",
+    )
+    assert data.kindle_battery_label == "電池 --%"
+
+    data_with_battery = build_dashboard_data(
+        [],
+        None,
+        now=NOW,
+        tz=ZoneInfo("Asia/Tokyo"),
+        display_tz="Asia/Tokyo",
+        kindle_battery_pct=85.4,
+    )
+    assert data_with_battery.kindle_battery_label == "電池 85%"
+
+
+def test_kindle_battery_store_and_repository_reflect_latest_value(web_config, memory_conn):
+    from kindle_web.dashboard import KindleBatteryStore
+
+    store = KindleBatteryStore()
+    assert store.get() is None
+    assert store.update(85) is True
+    assert store.get() == 85.0
+    # 同じ値（0.5 未満の変化）では再描画不要
+    assert store.update(85.2) is False
+    assert store.update(72) is True
+    assert store.get() == 72.0
+    # 範囲外は 0〜100 に丸める
+    assert store.update(150) is True
+    assert store.get() == 100.0
+
+    repo = DashboardRepository(
+        web_config,
+        connect_fn=lambda _c: memory_conn,
+        now_fn=lambda: NOW,
+        battery_store=store,
+    )
+    data = repo.fetch()
+    assert data.kindle_battery_label == "電池 100%"
