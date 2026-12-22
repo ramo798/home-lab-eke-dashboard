@@ -28,6 +28,7 @@ from kindle_web.storage import (
     StorageError,
     connect_quack,
     default_queries_dir,
+    fetch_last_milk_change,
     fetch_latest_sensor,
     fetch_recent_events,
     load_query,
@@ -151,6 +152,7 @@ class DashboardData:
     milk_count_label: str
     diaper_count_label: str
     diaper_detail_label: str
+    milk_change_label: str
     sensor: SensorDisplay
     error_message: Optional[str] = None
     is_empty: bool = False
@@ -418,6 +420,7 @@ def build_dashboard_data(
     tz: ZoneInfo,
     display_tz: str,
     error_message: Optional[str] = None,
+    last_milk_change: Optional[datetime] = None,
 ) -> DashboardData:
     """取得済みレコードからテンプレート用の ``DashboardData`` を構築する。"""
     if now.tzinfo is None:
@@ -461,6 +464,12 @@ def build_dashboard_data(
     diaper_count_label = f"{diaper_total}回"
     diaper_detail_label = f"おしっこ {pee_count} ／ うんち {poop_count}"
 
+    # 「ミルトン」（粉ミルクの交換 = Custom1）の最新記録（24h 窓外も含む）
+    if last_milk_change is not None:
+        milk_change_label = last_milk_change.astimezone(tz).strftime("%m/%d %H:%M")
+    else:
+        milk_change_label = "記録なし"
+
     sensor = _build_sensor_display(sensor_reading, tz)
     weekday = _WEEKDAYS_JA[local_now.weekday()]
     date_label = f"{local_now.month}月{local_now.day}日"
@@ -478,6 +487,7 @@ def build_dashboard_data(
         milk_count_label=milk_count_label,
         diaper_count_label=diaper_count_label,
         diaper_detail_label=diaper_detail_label,
+        milk_change_label=milk_change_label,
         sensor=sensor,
         error_message=error_message,
         is_empty=(not rows and not error_message),
@@ -511,6 +521,7 @@ def load_dashboard_data(
     opened_conn = None
     records: list[PiyologRecord] = []
     sensor_reading: Optional[SensorReading] = None
+    last_milk_change: Optional[datetime] = None
     error_message: Optional[str] = None
 
     if active_conn is None:
@@ -554,6 +565,20 @@ def load_dashboard_data(
                     type(exc).__name__,
                     config.scrub(str(exc)),
                 )
+            try:
+                milk_change_query = load_query(qdir, "latest_milk_change.sql")
+                last_milk_change = fetch_last_milk_change(
+                    active_conn,
+                    table=config.piyolog_table,
+                    query_text=milk_change_query,
+                    scrub=config.scrub,
+                )
+            except Exception as exc:  # noqa: BLE001 - 取得失敗時は「記録なし」へフォールバック
+                logger.warning(
+                    "failed to fetch last milk change: %s: %s",
+                    type(exc).__name__,
+                    config.scrub(str(exc)),
+                )
         finally:
             if opened_conn is not None:
                 try:
@@ -572,6 +597,7 @@ def load_dashboard_data(
         tz=tz,
         display_tz=config.display_tz,
         error_message=error_message,
+        last_milk_change=last_milk_change,
     )
     if error_message is not None:
         # error_message は scrub 済みだが、念のため最終防護線を通す

@@ -104,6 +104,7 @@ DuckDB (quack) ── SQL ──▶ DashboardData ──┬── Pillow (ImageD
 - クエリは `web/queries/*.sql` に分離し、`{table}` / `{since}` / `{until}` を検証・エスケープ済みリテラルで置換して実行する。
   - `recent_events.sql`: `piyolog_events` から `recorded_at` が直近 24 時間（`now-24h` 〜 `now`, UTC で比較）のイベントを時刻昇順で取得（`event_id`, `recorded_at`, `event_type`, `numeric_value`, `unit`, `memo`, `raw_json`）。
   - `latest_sensor.sql`: `sensor_readings` の最新 1 件（`recorded_at DESC LIMIT 1`）を取得。
+  - `latest_milk_change.sql`: `piyolog_events` のうち `event_type = 'Custom1'`（ミルトン＝粉ミルクの交換）の最新 `recorded_at` を取得（24 時間窓外も対象、なければ NULL → 「記録なし」）。
 - `load_dashboard_data(config, conn=..., now=...)`：
   1. 接続エラー・イベント取得エラーは捕捉して scrub 済み `error_message` に変換（例外を外へ出さない）。
   2. センサー取得エラー（テーブル未作成・空など）は正常系として扱い、`sensor_reading=None` で仮値へフォールバック（エラー画面にはしない）。

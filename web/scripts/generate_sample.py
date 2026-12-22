@@ -99,6 +99,7 @@ def build_mock_data():
         now=now,
         tz=ZoneInfo("Asia/Tokyo"),
         display_tz="Asia/Tokyo",
+        last_milk_change=at(15, 21),
     )
 
 
