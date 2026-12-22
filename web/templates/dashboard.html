@@ -101,6 +101,22 @@
     .card.sensor .card-main {
       font-size: 34px;
     }
+    .milk-change-card {
+      height: 78px;
+      padding: 7px 14px 8px;
+      position: relative;
+    }
+    .milk-change-card .card-sub {
+      position: absolute;
+      top: 10px;
+      right: 14px;
+      font-size: 15px;
+      color: #333;
+    }
+    .milk-change-card .card-main {
+      font-size: 32px;
+      margin-top: 8px;
+    }
     .card .card-sub {
       font-size: 17px;
       font-weight: 600;
@@ -330,6 +346,12 @@
         <div class="card-sub">{{ data.sensor.detail }}</div>
       </div>
     </section>
+
+    <div class="card milk-change-card">
+      <div class="card-title">ミルトンの前回の交換</div>
+      <div class="card-main">{{ data.milk_change_label }}</div>
+      <div class="card-sub">粉ミルクの交換（Custom1）</div>
+    </div>
 
     <div class="timeline-head">
       <div class="title">直近24時間のタイムライン</div>

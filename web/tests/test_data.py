@@ -141,7 +141,30 @@ def test_empty_data_renders_friendly_state(web_config, memory_conn):
     assert data.milk_total_label == "0 ml"
     assert data.milk_count_label == "0回"
     assert data.diaper_count_label == "0回"
+    assert data.milk_change_label == "記録なし"
     assert data.sensor.is_mock is True
+
+
+def test_milk_change_uses_latest_custom1_even_outside_24h_window(web_config, memory_conn):
+    # 3 日前（24h 窓外）の Custom1 でも最新なら表示される
+    insert_event(memory_conn, "c-old", _jst(2026, 12, 13, 8, 0), "Custom1")
+    insert_event(memory_conn, "c-latest", _jst(2026, 12, 15, 21, 0), "Custom1")
+    # Custom1 より新しい別イベントには影響されない
+    insert_event(memory_conn, "f-new", _jst(2026, 12, 16, 8, 0), "Formula", numeric_value=120, unit="ml")
+
+    data = load_dashboard_data(web_config, conn=memory_conn, now=NOW)
+
+    assert data.error_message is None
+    assert data.milk_change_label == "12/15 21:00"
+
+
+def test_milk_change_none_when_no_custom1(web_config, memory_conn):
+    insert_event(memory_conn, "f1", _jst(2026, 12, 16, 8, 0), "Formula", numeric_value=120, unit="ml")
+
+    data = load_dashboard_data(web_config, conn=memory_conn, now=NOW)
+
+    assert data.error_message is None
+    assert data.milk_change_label == "記録なし"
 
 
 def test_db_error_returns_error_state_not_exception(web_config):
@@ -154,6 +177,7 @@ def test_db_error_returns_error_state_not_exception(web_config):
     assert data.error_message is not None
     assert data.rows == ()
     assert data.is_empty is False
+    assert data.milk_change_label == "記録なし"
     assert data.sensor.is_mock is True
 
 

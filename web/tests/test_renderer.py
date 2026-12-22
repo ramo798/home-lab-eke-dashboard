@@ -43,6 +43,8 @@ def test_render_html_contains_japanese_labels_and_escapes(sample_data):
     assert "今日のミルク" in html
     assert "260 ml" in html
     assert "今日のおむつ" in html
+    assert "ミルトンの前回の交換" in html
+    assert "12/15 21:00" in html
     assert "室内温湿度" in html
     assert "23.5℃ / 50%" in html
     assert "(仮)" in html
@@ -72,6 +74,7 @@ def test_render_html_error_and_empty_states(sample_data):
     empty_html = renderer.render_html(empty)
     assert "直近24時間の記録はありません" in empty_html
     assert "記録なし" in empty_html
+    assert "ミルトンの前回の交換" in empty_html
 
 
 def test_render_png_1072x1448_grayscale(sample_data):

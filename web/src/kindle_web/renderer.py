@@ -537,7 +537,66 @@ def _draw_summary(
             s=s,
         )
 
-    return y0 + 2 * card_h + gap
+    y = y0 + 2 * card_h + gap
+
+    # 「ミルトンの前回の交換」（Custom1）は全幅の横長カードで表示する
+    milk_change_h = round(78 * s)
+    _draw_milk_change_card(
+        draw,
+        fonts,
+        box=(x0, y, x1, y + milk_change_h),
+        value=data.milk_change_label,
+        s=s,
+    )
+    return y + milk_change_h
+
+
+def _draw_milk_change_card(
+    draw: ImageDraw.ImageDraw,
+    fonts: _FontPack,
+    *,
+    box: tuple[float, float, float, float],
+    value: str,
+    s: float,
+) -> None:
+    """「ミルトンの前回の交換」用の全幅カードを描画する。"""
+    x0, y0, x1, y1 = box
+    draw.rounded_rectangle(
+        box,
+        radius=round(10 * s),
+        fill=COLOR_WHITE,
+        outline=COLOR_BLACK,
+        width=max(2, round(3 * s)),
+    )
+    pad_x = round(14 * s)
+    inner_x = x0 + pad_x
+    inner_w = (x1 - x0) - 2 * pad_x
+
+    f_title = fonts.bold(18)
+    f_sub = fonts.bold(15)
+    f_main = fonts.bold(32)
+
+    title_y = y0 + round(8 * s)
+    draw.text(
+        (inner_x, title_y),
+        "ミルトンの前回の交換",
+        font=f_title,
+        fill=COLOR_DARK,
+        anchor="la",
+    )
+    sub_text = "粉ミルクの交換（Custom1）"
+    sub_fit = _truncate_text(draw, sub_text, f_sub, inner_w * 0.5)
+    draw.text(
+        (x1 - pad_x, title_y + round(2 * s)),
+        sub_fit,
+        font=f_sub,
+        fill=COLOR_MUTED,
+        anchor="ra",
+    )
+
+    main_y = y0 + round(49 * s)
+    main_fit = _truncate_text(draw, value, f_main, inner_w)
+    draw.text((inner_x, main_y), main_fit, font=f_main, fill=COLOR_BLACK, anchor="lm")
 
 
 def _draw_state_box(

@@ -167,6 +167,27 @@ def fetch_recent_events(
     return records
 
 
+def fetch_last_milk_change(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    table: str,
+    query_text: str,
+    scrub=lambda text: text,
+) -> Optional[datetime]:
+    """「ミルトン」（Custom1）の最新記録時刻を UTC の datetime で返す。なければ ``None``。"""
+    table_name = _validate_table_name(table)
+    sql = query_text.format(table=table_name)
+    try:
+        row = conn.execute(sql).fetchone()
+    except duckdb.Error as exc:
+        raise StorageError(
+            f"failed to fetch milk change: {type(exc).__name__}: {scrub(str(exc))}"
+        ) from None
+    if row is None or row[0] is None:
+        return None
+    return _to_utc(row[0])
+
+
 def fetch_latest_sensor(
     conn: duckdb.DuckDBPyConnection,
     *,

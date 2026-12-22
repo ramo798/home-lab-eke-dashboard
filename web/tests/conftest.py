@@ -265,6 +265,7 @@ def sample_data():
             tz=ZoneInfo("Asia/Tokyo"),
             display_tz="Asia/Tokyo",
             error_message=error_message,
+            last_milk_change=datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc),  # JST 12/15 21:00
         )
 
     return _make
