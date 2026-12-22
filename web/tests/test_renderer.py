@@ -153,3 +153,91 @@ def test_polyline_helpers_terminate_on_degenerate_inputs():
     _draw_dotted_polyline(
         draw, [(0.0, 0.0), (math.nan, 0.0)], spacing=4.0, dot_radius=1.0, fill=0
     )
+
+
+def test_render_html_and_png_include_sensor_chart_and_dated_timeline(sample_data):
+    data = sample_data()
+    renderer = DashboardRenderer(width=1072, height=1448)
+
+    html = renderer.render_html(data)
+    assert "室内温湿度の推移（直近12時間）" in html
+    assert "温度 (℃)" in html and "湿度 (%)" in html
+    assert "仮データ（実測値なし）" in html
+    assert "寝室" in html and "リビング" in html
+    assert "<polyline" in html
+    # タイムラインは日付＋時刻
+    assert "12/16 15:50" in html
+    assert "12/16 15:30" in html
+
+    png = renderer.render_png(data)
+    width, height, bit_depth, color_type = _png_header(png)
+    assert (width, height) == (1072, 1448)
+    assert bit_depth == 8
+    assert color_type == 0
+    with Image.open(io.BytesIO(png)) as image:
+        # グラフ領域（カード内）に描画がある = 真っ白でない画素が存在する
+        chart_region = image.crop((32, 420, 1040, 780))
+        low, high = chart_region.getextrema()
+        assert low < 60
+        assert high > 220
+
+
+def test_render_png_with_real_sensor_chart(sample_data):
+    from datetime import timedelta
+
+    from kindle_web.dashboard import build_dashboard_data
+    from kindle_web.storage import SensorSample
+
+    now = datetime(2026, 12, 16, 7, 30, tzinfo=timezone.utc)
+    history = [
+        SensorSample(
+            recorded_at=now - timedelta(hours=6 - i),
+            device_id="bedroom",
+            temperature_c=22.0 + i * 0.4,
+            humidity_pct=50.0 - i * 1.0,
+        )
+        for i in range(7)
+    ] + [
+        SensorSample(
+            recorded_at=now - timedelta(hours=6 - i),
+            device_id="living",
+            temperature_c=25.0 - i * 0.2,
+            humidity_pct=42.0 + i * 0.5,
+        )
+        for i in range(7)
+    ]
+    data = build_dashboard_data(
+        [],
+        None,
+        now=now,
+        tz=ZoneInfo("Asia/Tokyo"),
+        display_tz="Asia/Tokyo",
+        sensor_history=history,
+    )
+    assert data.sensor_chart.is_mock is False
+    renderer = DashboardRenderer(width=1072, height=1448)
+    png = renderer.render_png(data)
+    width, height, bit_depth, color_type = _png_header(png)
+    assert (width, height, bit_depth, color_type) == (1072, 1448, 8, 0)
+
+
+def test_render_header_shows_kindle_battery(sample_data):
+    from dataclasses import replace
+
+    renderer = DashboardRenderer(width=1072, height=1448)
+    default_html = renderer.render_html(sample_data())
+    assert "Kindle バッテリー" in default_html
+    assert "電池 --%" in default_html
+
+    data = replace(sample_data(), kindle_battery_label="電池 85%")
+    html = renderer.render_html(data)
+    assert "電池 85%" in html
+
+    png = renderer.render_png(data)
+    width, height, bit_depth, color_type = _png_header(png)
+    assert (width, height, bit_depth, color_type) == (1072, 1448, 8, 0)
+    with Image.open(io.BytesIO(png)) as image:
+        header_region = image.crop((500, 20, 1040, 110))
+        low, high = header_region.getextrema()
+        assert low < 60
+        assert high > 220

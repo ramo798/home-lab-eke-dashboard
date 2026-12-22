@@ -55,6 +55,16 @@ class SensorReading:
     humidity_pct: Optional[float]
 
 
+@dataclass(frozen=True)
+class SensorSample:
+    """グラフ用の温湿度計測値 1 点（``recorded_at`` は UTC）。"""
+
+    recorded_at: datetime
+    device_id: str
+    temperature_c: Optional[float]
+    humidity_pct: Optional[float]
+
+
 def _escape_sql_string(value: str) -> str:
     """DuckDB 文字列リテラルへのエスケープ（シングルクォートを二重化）。"""
     return "'" + value.replace("'", "''") + "'"
@@ -215,3 +225,42 @@ def fetch_latest_sensor(
         temperature_c=float(temperature_c) if temperature_c is not None else None,
         humidity_pct=float(humidity_pct) if humidity_pct is not None else None,
     )
+
+
+def fetch_sensor_history(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    table: str,
+    since: datetime,
+    until: datetime,
+    query_text: str,
+    scrub=lambda text: text,
+) -> list[SensorSample]:
+    """期間内の温湿度計測値を計測器別・時刻昇順で取得する（``since``/``until`` は UTC）。"""
+    table_name = _validate_table_name(table)
+    sql = query_text.format(
+        table=table_name,
+        since=_sql_literal(since),
+        until=_sql_literal(until),
+    )
+    try:
+        rows = conn.execute(sql).fetchall()
+    except duckdb.Error as exc:
+        raise StorageError(
+            f"failed to fetch sensor history: {type(exc).__name__}: {scrub(str(exc))}"
+        ) from None
+
+    samples: list[SensorSample] = []
+    for recorded_at, device_id, temperature_c, humidity_pct in rows:
+        if recorded_at is None:
+            continue
+        samples.append(
+            SensorSample(
+                recorded_at=_to_utc(recorded_at),
+                device_id=str(device_id) if device_id is not None else "",
+                temperature_c=float(temperature_c) if temperature_c is not None else None,
+                humidity_pct=float(humidity_pct) if humidity_pct is not None else None,
+            )
+        )
+    return samples
+

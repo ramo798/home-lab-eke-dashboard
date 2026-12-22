@@ -157,3 +157,24 @@ def test_custom_dimensions_from_config(web_config, sample_data):
     with Image.open(io.BytesIO(response.content)) as image:
         assert image.mode == "L"
         assert image.size == (800, 1000)
+
+
+def test_dashboard_png_accepts_kindle_battery_query_and_header(web_config, sample_data):
+    app = create_app(web_config, repository=StaticRepository(sample_data()))
+    with TestClient(app) as client:
+        response = client.get("/dashboard.png?battery=85")
+        assert response.status_code == 200
+        assert app.state.battery_store.get() == 85.0
+
+        response = client.get("/dashboard.png", headers={"X-Kindle-Battery": "72%"})
+        assert response.status_code == 200
+        assert app.state.battery_store.get() == 72.0
+
+        # 不正値は無視して直前の値を保持
+        response = client.get("/dashboard.png?battery=abc")
+        assert response.status_code == 200
+        assert app.state.battery_store.get() == 72.0
+
+        response = client.get("/dashboard.png?battery=120")
+        assert response.status_code == 200
+        assert app.state.battery_store.get() == 72.0

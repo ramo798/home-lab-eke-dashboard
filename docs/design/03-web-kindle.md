@@ -39,7 +39,7 @@
 
 | メソッド / パス | 用途 | レスポンス |
 | :--- | :--- | :--- |
-| `GET /dashboard.png` | 最新ダッシュボード PNG | `200`, `Content-Type: image/png`, `Cache-Control: no-store`（`Pragma: no-cache`, `Expires: 0` も付与）。クエリ `?refresh=1`（`true`/`yes`/`on` も可）でサーバキャッシュを無視して再生成 |
+| `GET /dashboard.png` | 最新ダッシュボード PNG | `200`, `Content-Type: image/png`, `Cache-Control: no-store`（`Pragma: no-cache`, `Expires: 0` も付与）。クエリ `?refresh=1`（`true`/`yes`/`on` も可）でサーバキャッシュを無視して再生成。`?battery=85` または `X-Kindle-Battery: 85` ヘッダで Kindle 本体のバッテリー残量（0〜100）を受け取り、最新値をヘッダーに描画（値が変われば再生成） |
 | `GET /` / `GET /preview` | ブラウザ確認用 HTML プレビュー | `200`, `Content-Type: text/html`, 同じ `DashboardData` を Jinja2 で描画（PNG と同じレイアウト） |
 | `GET /health` | ヘルスチェック | `200`, `{"status": "ok"}`（DB 停止時もプロセス生存確認として 200 を返す） |
 
@@ -104,6 +104,7 @@ DuckDB (quack) ── SQL ──▶ DashboardData ──┬── Pillow (ImageD
 - クエリは `web/queries/*.sql` に分離し、`{table}` / `{since}` / `{until}` を検証・エスケープ済みリテラルで置換して実行する。
   - `recent_events.sql`: `piyolog_events` から `recorded_at` が直近 24 時間（`now-24h` 〜 `now`, UTC で比較）のイベントを時刻昇順で取得（`event_id`, `recorded_at`, `event_type`, `numeric_value`, `unit`, `memo`, `raw_json`）。
   - `latest_sensor.sql`: `sensor_readings` の最新 1 件（`recorded_at DESC LIMIT 1`）を取得。
+  - `sensor_history.sql`: 直近 12 時間（UTC で比較）の `sensor_readings` を `device_id` 別・時刻昇順で取得し、ダッシュボードの温湿度推移グラフ（計測器 2 台、温度・湿度別パネル）に使う。実データがなければ仮系列へフォールバック。
   - `latest_milk_change.sql`: `piyolog_events` のうち `event_type = 'Custom1'`（ミルトン＝粉ミルクの交換）の最新 `recorded_at` を取得（24 時間窓外も対象、なければ NULL → 「記録なし」）。
 - `load_dashboard_data(config, conn=..., now=...)`：
   1. 接続エラー・イベント取得エラーは捕捉して scrub 済み `error_message` に変換（例外を外へ出さない）。
@@ -156,7 +157,7 @@ DuckDB (quack) ── SQL ──▶ DashboardData ──┬── Pillow (ImageD
 
 ### 3.6 HTTP サーバ (`app.py`, `main.py`)
 - `create_app(config=None, repository=..., renderer=..., service=...)` で FastAPI アプリを構築（テスト時は依存を注入可能）。`main.py` は環境変数から設定を読み、`0.0.0.0:${WEB_LISTEN_PORT:-8080}` で uvicorn を起動する。
-- `/dashboard.png`：`refresh` クエリを真偽値として解釈し、`service.get_png(force_refresh=...)` の結果を `image/png`・`Cache-Control: no-store` で返す。生成失敗は `503` JSON（汎用メッセージのみ）を返し、ログには scrub 済み詳細のみ出力する。
+- `/dashboard.png`：`refresh` クエリを真偽値として解釈し、`battery` クエリまたは `X-Kindle-Battery` ヘッダ（0〜100、`85%` 形式も可）が来たら `KindleBatteryStore` に最新値を保存（変化時は強制再生成）。`service.get_png(force_refresh=...)` の結果を `image/png`・`Cache-Control: no-store` で返す。未報告時は「電池 --%」を表示。生成失敗は `503` JSON（汎用メッセージのみ）を返し、ログには scrub 済み詳細のみ出力する。
 - `/` `/preview`：`service.get_preview_html()` を HTML で返す（`Cache-Control: no-store`）。失敗時は `503` の汎用エラー HTML。
 - `/health`：`{"status": "ok"}`。
 - シークレット保護：`config.scrub()` を経由しない生の例外文字列・トークンをログ/レスポンス/HTML に出さない。`DashboardData.error_message` も scrub 後に確定する。

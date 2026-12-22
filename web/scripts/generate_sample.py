@@ -107,6 +107,8 @@ def build_mock_data():
         _record("e20", at(16, 15, 10), "Pee"),
         _record("e21", at(16, 15, 40), "UnknownFutureType", value=1, unit="回", memo="新種イベント"),
         _record("e22", at(16, 15, 50), "Sleep"),
+        _record("e23", at(16, 16, 5), "ExpressedBreastMilk", value=40, unit="ml"),
+        _record("e24", at(16, 16, 10), "Custom1"),
     ]
     sensor = SensorReading(
         recorded_at=at(16, 16, 25),

@@ -31,6 +31,7 @@ COLOR_BORDER_ROW = 138  # #8a8a8a
 COLOR_SLEEP_BG = 217  # #d9d9d9
 COLOR_ROW_ALT = 241  # #f1f1f1
 COLOR_DIAPER_BG = 245  # #f5f5f5
+COLOR_GRID_LIGHT = 205  # #cdcdcd
 COLOR_WHITE = 255
 
 _REGULAR_FONT_CANDIDATES = (
@@ -292,6 +293,106 @@ def _draw_dotted_polyline(
         dist_along += seg_len
 
 
+def _draw_styled_polyline(
+    draw: ImageDraw.ImageDraw,
+    points: list[tuple[float, float]],
+    *,
+    pattern: Optional[tuple[tuple[float, bool], ...]],
+    fill: int,
+    width: int,
+) -> None:
+    """実線・破線・点線・一点鎖線のパターンでポリラインを描画する。"""
+    if len(points) < 2:
+        return
+    if not pattern:
+        draw.line(points, fill=fill, width=width, joint="curve")
+        return
+    clean = [
+        (length, on)
+        for length, on in pattern
+        if math.isfinite(length) and length > 1e-9
+    ]
+    if not clean:
+        return
+    pat_index = 0
+    pat_remaining = clean[0][0]
+    pat_on = clean[0][1]
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        seg_len = math.hypot(bx - ax, by - ay)
+        if seg_len <= 1e-6 or not math.isfinite(seg_len):
+            continue
+        pos = 0.0
+        guard = 0
+        while pos < seg_len - 1e-6 and guard < 100000:
+            guard += 1
+            step = min(pat_remaining, seg_len - pos)
+            if pat_on and step > 0:
+                t0 = pos / seg_len
+                t1 = (pos + step) / seg_len
+                draw.line(
+                    (
+                        ax + (bx - ax) * t0,
+                        ay + (by - ay) * t0,
+                        ax + (bx - ax) * t1,
+                        ay + (by - ay) * t1,
+                    ),
+                    fill=fill,
+                    width=width,
+                )
+            pos += step
+            pat_remaining -= step
+            if pat_remaining <= 1e-9:
+                pat_index = (pat_index + 1) % len(clean)
+                pat_remaining = clean[pat_index][0]
+                pat_on = clean[pat_index][1]
+
+
+def _series_pattern(
+    style: str, s: float
+) -> Optional[tuple[tuple[float, bool], ...]]:
+    if style == "dashed":
+        return ((12.0 * s, True), (7.0 * s, False))
+    if style == "dotted":
+        return ((2.5 * s, True), (5.0 * s, False))
+    if style == "dashdot":
+        return ((12.0 * s, True), (5.0 * s, False), (2.5 * s, True), (5.0 * s, False))
+    return None
+
+
+def _draw_marker(
+    draw: ImageDraw.ImageDraw,
+    x: float,
+    y: float,
+    *,
+    shape: str,
+    radius: float,
+    fill: int,
+    outline: int,
+) -> None:
+    """系列を区別するためのマーカー（●■▲◆）を描画する。"""
+    r = max(1.5, radius)
+    if shape == "circle":
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=outline, outline=outline)
+    elif shape == "square":
+        draw.rectangle(
+            (x - r, y - r, x + r, y + r),
+            fill=fill,
+            outline=outline,
+            width=max(1, round(r * 0.5)),
+        )
+    elif shape == "triangle":
+        draw.polygon(
+            [(x, y - r * 1.2), (x + r * 1.15, y + r * 0.95), (x - r * 1.15, y + r * 0.95)],
+            fill=outline,
+        )
+    else:  # diamond
+        draw.polygon(
+            [(x, y - r * 1.25), (x + r * 1.25, y), (x, y + r * 1.25), (x - r * 1.25, y)],
+            fill=fill,
+            outline=outline,
+        )
+
+
 def _draw_badge_box(
     draw: ImageDraw.ImageDraw,
     box: tuple[float, float, float, float],
@@ -383,13 +484,43 @@ def _draw_header(
     draw.text((x1, y_right), data.display_tz, font=f_tz, fill=COLOR_MUTED, anchor="ra")
     right_bottom = y_right + round(18 * s)
 
-    # 左側（日付＋曜日、下揃え）
+    # 左側（日付＋曜日、下揃え）用の幅を先に測る
     f_date = fonts.bold(44)
     f_weekday = fonts.bold(30)
-    baseline_y = right_bottom - round(6 * s)
     date_text = data.date_label
-    draw.text((x0, baseline_y), date_text, font=f_date, fill=COLOR_BLACK, anchor="ls")
     date_w = draw.textlength(date_text, font=f_date)
+
+    # Kindle 本体のバッテリー残量（「最終更新」の左隣、右揃え）
+    right_w = max(
+        draw.textlength("最終更新", font=f_label),
+        draw.textlength(data.updated_label, font=f_time),
+        draw.textlength(data.display_tz, font=f_tz),
+    )
+    batt_right = x1 - right_w - round(26 * s)
+    max_batt_w = batt_right - (x0 + date_w + round(90 * s))
+    if max_batt_w > round(80 * s):
+        f_batt_label = fonts.bold(17)
+        f_batt_value = fonts.bold(24)
+        draw.text(
+            (batt_right, y0 + round(2 * s)),
+            "Kindle バッテリー",
+            font=f_batt_label,
+            fill=COLOR_TEXT_SUB,
+            anchor="ra",
+        )
+        batt_text = _truncate_text(
+            draw, data.kindle_battery_label, f_batt_value, max_batt_w
+        )
+        draw.text(
+            (batt_right, y0 + round(25 * s)),
+            batt_text,
+            font=f_batt_value,
+            fill=COLOR_BLACK,
+            anchor="ra",
+        )
+
+    baseline_y = right_bottom - round(6 * s)
+    draw.text((x0, baseline_y), date_text, font=f_date, fill=COLOR_BLACK, anchor="ls")
     draw.text(
         (x0 + date_w + round(6 * s), baseline_y),
         f"({data.weekday_label})",
@@ -599,6 +730,176 @@ def _draw_milk_change_card(
     draw.text((inner_x, main_y), main_fit, font=f_main, fill=COLOR_BLACK, anchor="lm")
 
 
+def _draw_sensor_chart(
+    draw: ImageDraw.ImageDraw,
+    data: DashboardData,
+    fonts: _FontPack,
+    *,
+    x0: float,
+    x1: float,
+    y0: float,
+    s: float,
+) -> float:
+    """室内温湿度の 12 時間推移グラフ（見出し＋全幅カード）を描画し、下端 Y を返す。"""
+    chart = data.sensor_chart
+    gap = round(11 * s)
+    f_head_title = fonts.bold(25)
+    f_head_note = fonts.bold(16)
+
+    head_base_y = y0 + round(28 * s)
+    draw.text(
+        (x0 + round(2 * s), head_base_y),
+        "室内温湿度の推移（直近12時間）",
+        font=f_head_title,
+        fill=COLOR_BLACK,
+        anchor="ls",
+    )
+    note = "仮データ（実測値なし）" if chart.is_mock else "実測値"
+    draw.text(
+        (x1 - round(2 * s), head_base_y),
+        note,
+        font=f_head_note,
+        fill=COLOR_MUTED,
+        anchor="rs",
+    )
+    y = head_base_y + gap
+
+    card_h = round(300 * s)
+    draw.rounded_rectangle(
+        (x0, y, x1, y + card_h),
+        radius=round(10 * s),
+        fill=COLOR_WHITE,
+        outline=COLOR_BLACK,
+        width=max(2, round(3 * s)),
+    )
+
+    pad_x = round(14 * s)
+    inner_x = x0 + pad_x
+    inner_w = (x1 - x0) - 2 * pad_x
+    series_colors = (COLOR_BLACK, COLOR_MUTED, COLOR_DARK, COLOR_BORDER_ROW)
+
+    # 凡例（線種・マーカー・計測器名）
+    legend_y = y + round(20 * s)
+    cur_x = inner_x
+    f_legend = fonts.bold(15)
+    for idx, series in enumerate(chart.series):
+        color = series_colors[idx % len(series_colors)]
+        sample_x0 = cur_x
+        sample_x1 = cur_x + round(36 * s)
+        _draw_styled_polyline(
+            draw,
+            [(sample_x0, legend_y), (sample_x1, legend_y)],
+            pattern=_series_pattern(series.style, s),
+            fill=color,
+            width=max(2, round(3 * s)),
+        )
+        _draw_marker(
+            draw,
+            (sample_x0 + sample_x1) / 2.0,
+            legend_y,
+            shape=series.marker,
+            radius=round(4.2 * s),
+            fill=COLOR_WHITE,
+            outline=color,
+        )
+        label_x = sample_x1 + round(6 * s)
+        label_fit = _truncate_text(draw, series.label, f_legend, round(150 * s))
+        draw.text((label_x, legend_y), label_fit, font=f_legend, fill=COLOR_BLACK, anchor="lm")
+        cur_x = label_x + draw.textlength(label_fit, font=f_legend) + round(20 * s)
+
+    plot_x0 = inner_x + round(58 * s)
+    plot_x1 = x0 + (x1 - x0) - pad_x - round(4 * s)
+    plot_w = max(10.0, plot_x1 - plot_x0)
+    f_panel_title = fonts.bold(16)
+    f_axis = fonts.regular(14)
+
+    def draw_panel(
+        panel_top: float,
+        title: str,
+        ticks: tuple[tuple[float, str], ...],
+        points_attr: str,
+        show_time_axis: bool,
+    ) -> float:
+        draw.text((inner_x, panel_top), title, font=f_panel_title, fill=COLOR_DARK, anchor="la")
+        plot_top = panel_top + round(28 * s)
+        plot_h = round(80 * s)
+        plot_bottom = plot_top + plot_h
+
+        # 横グリッドと Y 軸ラベル
+        for norm, label in ticks:
+            gy = plot_bottom - norm * plot_h
+            draw.line((plot_x0, gy, plot_x1, gy), fill=COLOR_BORDER_ROW, width=1)
+            draw.text(
+                (plot_x0 - round(6 * s), gy),
+                label,
+                font=f_axis,
+                fill=COLOR_MUTED,
+                anchor="rm",
+            )
+        # 縦グリッド
+        for norm, _label in chart.time_ticks[1:-1]:
+            gx = plot_x0 + norm * plot_w
+            draw.line((gx, plot_top, gx, plot_bottom), fill=COLOR_GRID_LIGHT, width=1)
+
+        axis_w = max(2, round(2 * s))
+        draw.line((plot_x0, plot_top, plot_x0, plot_bottom), fill=COLOR_BLACK, width=axis_w)
+        draw.line((plot_x0, plot_bottom, plot_x1, plot_bottom), fill=COLOR_BLACK, width=axis_w)
+
+        # 系列の線とマーカー
+        for idx, series in enumerate(chart.series):
+            color = series_colors[idx % len(series_colors)]
+            norm_points = getattr(series, points_attr)
+            pts = [
+                (plot_x0 + px * plot_w, plot_bottom - py * plot_h)
+                for px, py in norm_points
+            ]
+            if len(pts) >= 2:
+                _draw_styled_polyline(
+                    draw,
+                    pts,
+                    pattern=_series_pattern(series.style, s),
+                    fill=color,
+                    width=max(2, round(3 * s)),
+                )
+            for px, py in pts:
+                _draw_marker(
+                    draw,
+                    px,
+                    py,
+                    shape=series.marker,
+                    radius=round(3.8 * s),
+                    fill=COLOR_WHITE,
+                    outline=color,
+                )
+
+        if show_time_axis:
+            label_y = plot_bottom + round(6 * s)
+            for norm, label in chart.time_ticks:
+                tx = plot_x0 + norm * plot_w
+                if norm <= 0.001:
+                    anchor = "la"
+                    tx = plot_x0
+                elif norm >= 0.999:
+                    anchor = "ra"
+                    tx = plot_x1
+                else:
+                    anchor = "ma"
+                draw.text((tx, label_y), label, font=f_axis, fill=COLOR_MUTED, anchor=anchor)
+        return plot_bottom
+
+    temp_bottom = draw_panel(
+        y + round(38 * s), "温度 (℃)", chart.temp_ticks, "temp_points", False
+    )
+    draw_panel(
+        temp_bottom + round(12 * s),
+        "湿度 (%)",
+        chart.humidity_ticks,
+        "humidity_points",
+        True,
+    )
+    return y + card_h
+
+
 def _draw_state_box(
     draw: ImageDraw.ImageDraw,
     fonts: _FontPack,
@@ -680,8 +981,8 @@ def _draw_timeline_row(
     cur_x = x0 + pad_x
     cy = (y0 + y1) / 2.0
 
-    # 時刻列
-    time_w = round((62 if dense else 74) * s)
+    # 時刻列（日付＋時刻）
+    time_w = round((152 if dense else 190) * s)
     f_time = fonts.bold(20 if dense else 25)
     if row.sub_time_label:
         f_sub = fonts.bold(10.5 if dense else 13)
@@ -807,11 +1108,15 @@ def render_dashboard_png(
     y = _draw_header(draw, data, fonts, x0=x0, x1=x1, y0=float(pad_top), s=s)
     y += gap
 
-    # 2. サマリー 2×2 カード
+    # 3. サマリー 2×2 カード
     y = _draw_summary(draw, data, fonts, x0=x0, x1=x1, y0=y, s=s)
     y += gap
 
-    # 3. タイムライン見出し
+    # 4. 室内温湿度の 12 時間推移グラフ
+    y = _draw_sensor_chart(draw, data, fonts, x0=x0, x1=x1, y0=y, s=s)
+    y += gap
+
+    # 5. タイムライン見出し
     f_head_title = fonts.bold(25)
     f_head_note = fonts.bold(16)
     head_base_y = y + round(28 * s)
@@ -822,16 +1127,19 @@ def render_dashboard_png(
         fill=COLOR_BLACK,
         anchor="ls",
     )
+    timeline_note = f"新しい順 ／ {len(data.rows)}件"
+    if data.rows_total > len(data.rows):
+        timeline_note += f"（全{data.rows_total}件）"
     draw.text(
         (x1 - round(2 * s), head_base_y),
-        f"新しい順 ／ {len(data.rows)}件",
+        timeline_note,
         font=f_head_note,
         fill=COLOR_MUTED,
         anchor="rs",
     )
     y = head_base_y + gap
 
-    # 4. エラー / 空 / タイムライン本体
+    # 6. エラー / 空 / タイムライン本体
     if data.error_message:
         _draw_state_box(
             draw,
