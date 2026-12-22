@@ -491,26 +491,15 @@ def test_kindle_battery_label_defaults_to_placeholder():
     assert data_with_battery.kindle_battery_label == "電池 85%"
 
 
-def test_kindle_battery_store_and_repository_reflect_latest_value(web_config, memory_conn):
-    from kindle_web.dashboard import KindleBatteryStore
-
-    store = KindleBatteryStore()
-    assert store.get() is None
-    assert store.update(85) is True
-    assert store.get() == 85.0
-    # 同じ値（0.5 未満の変化）では再描画不要
-    assert store.update(85.2) is False
-    assert store.update(72) is True
-    assert store.get() == 72.0
-    # 範囲外は 0〜100 に丸める
-    assert store.update(150) is True
-    assert store.get() == 100.0
-
+def test_repository_uses_battery_only_for_the_request(web_config, memory_conn):
     repo = DashboardRepository(
         web_config,
         connect_fn=lambda _c: memory_conn,
         now_fn=lambda: NOW,
-        battery_store=store,
     )
-    data = repo.fetch()
-    assert data.kindle_battery_label == "電池 100%"
+    # 指定なしはプレースホルダ
+    assert repo.fetch().kindle_battery_label == "電池 --%"
+    # リクエストごとに渡した値だけを使い、保持しない
+    assert repo.fetch(battery_pct=85.4).kindle_battery_label == "電池 85%"
+    assert repo.fetch(battery_pct=72).kindle_battery_label == "電池 72%"
+    assert repo.fetch().kindle_battery_label == "電池 --%"

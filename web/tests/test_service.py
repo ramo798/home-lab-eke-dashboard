@@ -123,3 +123,31 @@ def test_preview_uses_repository_and_renderer(web_config):
     assert service.get_preview_html() == "<html>preview</html>"
     assert repo.fetch_count == 1
     assert renderer.html_count == 1
+
+
+def test_battery_pct_is_per_request_and_not_cached(web_config):
+    class BatteryRepo:
+        def __init__(self, data):
+            self.data = data
+            self.calls = []
+
+        def fetch(self, *, battery_pct=None):
+            self.calls.append(battery_pct)
+            return self.data
+
+    repo = BatteryRepo(object())
+    renderer = FakeRenderer(png=b"png")
+    service = DashboardService(web_config, repo, renderer, clock=FakeClock())
+
+    service.get_png()
+    assert repo.calls == [None]
+    assert renderer.render_count == 1
+
+    service.get_png(battery_pct=85.0)
+    assert repo.calls == [None, 85.0]
+    assert renderer.render_count == 2
+
+    # バッテリー付きの描画はキャッシュを上書きしない
+    service.get_png()
+    assert repo.calls == [None, 85.0]
+    assert renderer.render_count == 2

@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -745,26 +744,6 @@ def build_dashboard_data(
     )
 
 
-class KindleBatteryStore:
-    """Kindle クライアントから報告された本体バッテリー残量（%）の最新値を保持する。"""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._pct: Optional[float] = None
-
-    def update(self, pct: float) -> bool:
-        """残量（0〜100）を更新し、表示が変わる程度に変化したら True を返す。"""
-        value = max(0.0, min(100.0, float(pct)))
-        with self._lock:
-            changed = self._pct is None or abs(self._pct - value) >= 0.5
-            self._pct = value
-            return changed
-
-    def get(self) -> Optional[float]:
-        with self._lock:
-            return self._pct
-
-
 def load_dashboard_data(
     config: WebConfig,
     *,
@@ -911,21 +890,13 @@ class DashboardRepository:
         connect_fn: Optional[Callable[[WebConfig], duckdb.DuckDBPyConnection]] = None,
         now_fn: Optional[Callable[[], datetime]] = None,
         queries_dir: Optional[Path | str] = None,
-        battery_store: Optional[KindleBatteryStore] = None,
     ) -> None:
         self._config = config
         self._connect_fn = connect_fn
         self._now_fn = now_fn
         self._queries_dir = queries_dir
-        self._battery_store = battery_store
 
-    def set_battery_store(self, battery_store: KindleBatteryStore) -> None:
-        self._battery_store = battery_store
-
-    def fetch(self) -> DashboardData:
-        battery_pct = (
-            self._battery_store.get() if self._battery_store is not None else None
-        )
+    def fetch(self, *, battery_pct: Optional[float] = None) -> DashboardData:
         return load_dashboard_data(
             self._config,
             now=self._now_fn() if self._now_fn is not None else None,
