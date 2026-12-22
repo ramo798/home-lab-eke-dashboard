@@ -20,9 +20,12 @@ class StaticRepository:
         self.data = data
         self.fetch_count = 0
 
-    def fetch(self):
+    def fetch(self, *, battery_pct=None):
         self.fetch_count += 1
-        return self.data
+        self.last_battery_pct = battery_pct
+        if battery_pct is None:
+            return self.data
+        return replace(self.data, kindle_battery_label=f"電池 {battery_pct:.0f}%")
 
 
 class CountingRenderer(DashboardRenderer):
@@ -159,22 +162,27 @@ def test_custom_dimensions_from_config(web_config, sample_data):
         assert image.size == (800, 1000)
 
 
-def test_dashboard_png_accepts_kindle_battery_query_and_header(web_config, sample_data):
-    app = create_app(web_config, repository=StaticRepository(sample_data()))
+def test_dashboard_png_accepts_kindle_battery_per_request_without_storing(web_config, sample_data):
+    repo = StaticRepository(sample_data())
+    app = create_app(web_config, repository=repo)
     with TestClient(app) as client:
         response = client.get("/dashboard.png?battery=85")
         assert response.status_code == 200
-        assert app.state.battery_store.get() == 85.0
+        assert repo.last_battery_pct == 85.0
 
         response = client.get("/dashboard.png", headers={"X-Kindle-Battery": "72%"})
         assert response.status_code == 200
-        assert app.state.battery_store.get() == 72.0
+        assert repo.last_battery_pct == 72.0
 
-        # 不正値は無視して直前の値を保持
-        response = client.get("/dashboard.png?battery=abc")
-        assert response.status_code == 200
-        assert app.state.battery_store.get() == 72.0
+        # 不正値は無視して残量なし（プレースホルダ）で描画
+        for bad in ("abc", "120", "-1"):
+            response = client.get(f"/dashboard.png?battery={bad}")
+            assert response.status_code == 200
+            assert repo.last_battery_pct is None
 
-        response = client.get("/dashboard.png?battery=120")
+        # 残量は保存されない: 次の素のリクエストは電池 --%
+        response = client.get("/preview")
         assert response.status_code == 200
-        assert app.state.battery_store.get() == 72.0
+        assert repo.last_battery_pct is None
+        assert "電池 --%" in response.text
+        assert "電池 85%" not in response.text

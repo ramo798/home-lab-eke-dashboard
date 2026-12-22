@@ -14,7 +14,7 @@ from fastapi import FastAPI, Header, Query
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from kindle_web.config import WebConfig
-from kindle_web.dashboard import DashboardRepository, KindleBatteryStore
+from kindle_web.dashboard import DashboardRepository
 from kindle_web.renderer import DashboardRenderer
 from kindle_web.service import DashboardService
 
@@ -53,17 +53,10 @@ def create_app(
     """FastAPI アプリを構築する（テスト用に依存を注入可能）。"""
     cfg = config or WebConfig.from_env()
     renderer = renderer or DashboardRenderer(width=cfg.width, height=cfg.height)
-    battery_store = KindleBatteryStore()
-    if repository is None:
-        repository = DashboardRepository(cfg, battery_store=battery_store)
-    else:
-        setter = getattr(repository, "set_battery_store", None)
-        if callable(setter):
-            setter(battery_store)
+    repository = repository or DashboardRepository(cfg)
     service = service or DashboardService(cfg, repository, renderer)
 
     app = FastAPI(title="Eke Dashboard Kindle Web", docs_url=None, redoc_url=None)
-    app.state.battery_store = battery_store
 
     @app.get("/health")
     def health() -> dict:
@@ -101,11 +94,11 @@ def create_app(
         force_refresh = _is_truthy(refresh)
         battery_raw = battery if battery is not None else x_kindle_battery
         parsed_battery = _parse_battery_pct(battery_raw)
-        if parsed_battery is not None and battery_store.update(parsed_battery):
-            # 残量が変わったらキャッシュを無視して再描画する
-            force_refresh = True
         try:
-            png = service.get_png(force_refresh=force_refresh)
+            png = service.get_png(
+                force_refresh=force_refresh,
+                battery_pct=parsed_battery,
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "dashboard png generation failed: %s: %s",

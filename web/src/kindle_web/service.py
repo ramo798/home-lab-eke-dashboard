@@ -45,24 +45,43 @@ class DashboardService:
         age = now - self._cached_at
         return 0 <= age < self._cache_seconds
 
-    def get_png(self, *, force_refresh: bool = False) -> bytes:
+    def get_png(
+        self,
+        *,
+        force_refresh: bool = False,
+        battery_pct: Optional[float] = None,
+    ) -> bytes:
         """最新のグレースケール PNG を返す。
 
         ``force_refresh=True``（``?refresh=1``）はキャッシュを無視して再生成する。
+        ``battery_pct`` はそのリクエストの描画にだけ使う Kindle 本体の残量で、
+        指定時はキャッシュを読まず、描画結果もキャッシュへ保存しない。
         ただし排他ロックは常に通るため、強制更新が同時に来てもレンダリングは
         直列化される。
         """
-        if not force_refresh and self._cache_is_fresh(self._clock()):
+        if (
+            battery_pct is None
+            and not force_refresh
+            and self._cache_is_fresh(self._clock())
+        ):
             cached = self._cached_png
             if cached is not None:
                 return cached
 
         with self._lock:
             now = self._clock()
-            if not force_refresh and self._cache_is_fresh(now):
+            if (
+                battery_pct is None
+                and not force_refresh
+                and self._cache_is_fresh(now)
+            ):
                 cached = self._cached_png
                 if cached is not None:
                     return cached
+
+            if battery_pct is not None:
+                data = self._repository.fetch(battery_pct=battery_pct)
+                return self._renderer.render_png(data)
 
             data = self._repository.fetch()
             png = self._renderer.render_png(data)

@@ -39,7 +39,7 @@
 
 | メソッド / パス | 用途 | レスポンス |
 | :--- | :--- | :--- |
-| `GET /dashboard.png` | 最新ダッシュボード PNG | `200`, `Content-Type: image/png`, `Cache-Control: no-store`（`Pragma: no-cache`, `Expires: 0` も付与）。クエリ `?refresh=1`（`true`/`yes`/`on` も可）でサーバキャッシュを無視して再生成。`?battery=85` または `X-Kindle-Battery: 85` ヘッダで Kindle 本体のバッテリー残量（0〜100）を受け取り、最新値をヘッダーに描画（値が変われば再生成） |
+| `GET /dashboard.png` | 最新ダッシュボード PNG | `200`, `Content-Type: image/png`, `Cache-Control: no-store`（`Pragma: no-cache`, `Expires: 0` も付与）。クエリ `?refresh=1`（`true`/`yes`/`on` も可）でサーバキャッシュを無視して再生成。`?battery=85` または `X-Kindle-Battery: 85` ヘッダで Kindle 本体のバッテリー残量（0〜100）を受け取り、そのリクエストの描画にだけ使用（保存しない） |
 | `GET /` / `GET /preview` | ブラウザ確認用 HTML プレビュー | `200`, `Content-Type: text/html`, 同じ `DashboardData` を Jinja2 で描画（PNG と同じレイアウト） |
 | `GET /health` | ヘルスチェック | `200`, `{"status": "ok"}`（DB 停止時もプロセス生存確認として 200 を返す） |
 
@@ -157,7 +157,7 @@ DuckDB (quack) ── SQL ──▶ DashboardData ──┬── Pillow (ImageD
 
 ### 3.6 HTTP サーバ (`app.py`, `main.py`)
 - `create_app(config=None, repository=..., renderer=..., service=...)` で FastAPI アプリを構築（テスト時は依存を注入可能）。`main.py` は環境変数から設定を読み、`0.0.0.0:${WEB_LISTEN_PORT:-8080}` で uvicorn を起動する。
-- `/dashboard.png`：`refresh` クエリを真偽値として解釈し、`battery` クエリまたは `X-Kindle-Battery` ヘッダ（0〜100、`85%` 形式も可）が来たら `KindleBatteryStore` に最新値を保存（変化時は強制再生成）。`service.get_png(force_refresh=...)` の結果を `image/png`・`Cache-Control: no-store` で返す。未報告時は「電池 --%」を表示。生成失敗は `503` JSON（汎用メッセージのみ）を返し、ログには scrub 済み詳細のみ出力する。
+- `/dashboard.png`：`refresh` クエリを真偽値として解釈し、`battery` クエリまたは `X-Kindle-Battery` ヘッダ（0〜100、`85%` 形式も可）が来たらそのリクエストの描画にだけ使い、キャッシュへは保存しない。`service.get_png(force_refresh=..., battery_pct=...)` の結果を `image/png`・`Cache-Control: no-store` で返す。残量未指定時は「電池 --%」を表示。生成失敗は `503` JSON（汎用メッセージのみ）を返し、ログには scrub 済み詳細のみ出力する。
 - `/` `/preview`：`service.get_preview_html()` を HTML で返す（`Cache-Control: no-store`）。失敗時は `503` の汎用エラー HTML。
 - `/health`：`{"status": "ok"}`。
 - シークレット保護：`config.scrub()` を経由しない生の例外文字列・トークンをログ/レスポンス/HTML に出さない。`DashboardData.error_message` も scrub 後に確定する。
