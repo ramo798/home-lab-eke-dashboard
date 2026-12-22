@@ -306,7 +306,7 @@ def test_timeline_rows_include_date_and_are_truncated_to_fit(web_config, memory_
             raw_json="{}",
         )
 
-    # 非 dense（48px 行）: 600px に 12 行まで
+    # 非 dense（48px 行）: 576px に 12 行まで
     records_15 = [record(i, i * 10) for i in range(15)]
     data = build_dashboard_data(
         records_15,
@@ -325,7 +325,7 @@ def test_timeline_rows_include_date_and_are_truncated_to_fit(web_config, memory_
         assert len(row.time_label) == 11
         assert row.time_label[2] == "/" and row.time_label[5] == " "
 
-    # dense（33px 行）: 600px に 18 行まで
+    # dense（33px 行）: 576px に 17 行まで
     records_25 = [record(i, i * 5) for i in range(25)]
     dense_data = build_dashboard_data(
         records_25,
@@ -336,7 +336,7 @@ def test_timeline_rows_include_date_and_are_truncated_to_fit(web_config, memory_
     )
     assert dense_data.dense is True
     assert dense_data.rows_total == 25
-    assert len(dense_data.rows) == 18
+    assert len(dense_data.rows) == 17
 
 
 def test_sleep_crossing_midnight_shows_end_date():

@@ -471,22 +471,22 @@ def _draw_header(
     s: float,
 ) -> float:
     """ヘッダを描画し、下端の Y 座標を返す。"""
-    f_label = fonts.bold(17)
-    f_time = fonts.bold(32)
-    f_tz = fonts.bold(15)
+    f_label = fonts.bold(19)
+    f_time = fonts.bold(36)
+    f_tz = fonts.bold(16)
 
     # 右側（最終更新・時刻・タイムゾーン）
     y_right = y0
     draw.text((x1, y_right), "最終更新", font=f_label, fill=COLOR_TEXT_SUB, anchor="ra")
-    y_right += round(20 * s)
+    y_right += round(22 * s)
     draw.text((x1, y_right), data.updated_label, font=f_time, fill=COLOR_BLACK, anchor="ra")
-    y_right += round(35 * s)
+    y_right += round(39 * s)
     draw.text((x1, y_right), data.display_tz, font=f_tz, fill=COLOR_MUTED, anchor="ra")
-    right_bottom = y_right + round(18 * s)
+    right_bottom = y_right + round(20 * s)
 
     # 左側（日付＋曜日、下揃え）用の幅を先に測る
-    f_date = fonts.bold(44)
-    f_weekday = fonts.bold(30)
+    f_date = fonts.bold(48)
+    f_weekday = fonts.bold(32)
     date_text = data.date_label
     date_w = draw.textlength(date_text, font=f_date)
 
@@ -499,8 +499,8 @@ def _draw_header(
     batt_right = x1 - right_w - round(26 * s)
     max_batt_w = batt_right - (x0 + date_w + round(90 * s))
     if max_batt_w > round(80 * s):
-        f_batt_label = fonts.bold(17)
-        f_batt_value = fonts.bold(24)
+        f_batt_label = fonts.bold(19)
+        f_batt_value = fonts.bold(26)
         draw.text(
             (batt_right, y0 + round(2 * s)),
             "Kindle バッテリー",
@@ -512,7 +512,7 @@ def _draw_header(
             draw, data.kindle_battery_label, f_batt_value, max_batt_w
         )
         draw.text(
-            (batt_right, y0 + round(25 * s)),
+            (batt_right, y0 + round(27 * s)),
             batt_text,
             font=f_batt_value,
             fill=COLOR_BLACK,
@@ -560,21 +560,21 @@ def _draw_card(
     inner_x = x0 + pad_x
     inner_w = (x1 - x0) - 2 * pad_x
 
-    f_title = fonts.bold(18)
+    f_title = fonts.bold(20)
     f_main = fonts.bold(main_px)
-    f_sub = fonts.bold(17)
+    f_sub = fonts.bold(19)
 
     title_y = y0 + round(8 * s)
     draw.text((inner_x, title_y), title, font=f_title, fill=COLOR_DARK, anchor="la")
     if is_mock:
         title_w = draw.textlength(title, font=f_title)
-        f_mock = fonts.bold(13)
+        f_mock = fonts.bold(14)
         mock_text = "(仮)"
         mock_w = draw.textlength(mock_text, font=f_mock)
         bx0 = inner_x + title_w + round(6 * s)
         by0 = title_y + round(1 * s)
         bx1 = bx0 + mock_w + round(10 * s)
-        by1 = by0 + round(18 * s)
+        by1 = by0 + round(20 * s)
         draw.rounded_rectangle(
             (bx0, by0, bx1, by1),
             radius=round(4 * s),
@@ -590,7 +590,7 @@ def _draw_card(
             anchor="mm",
         )
 
-    main_y = y0 + (y1 - y0) * 0.47
+    main_y = y0 + (y1 - y0) * 0.50
     main_fit = _truncate_text(draw, main, f_main, inner_w)
     draw.text((inner_x, main_y), main_fit, font=f_main, fill=COLOR_BLACK, anchor="lm")
 
@@ -621,7 +621,7 @@ def _draw_summary(
             "最終授乳・ミルクから",
             data.last_feed_elapsed,
             data.last_feed_detail,
-            38.0,
+            42.0,
             False,
         ),
         (
@@ -630,7 +630,7 @@ def _draw_summary(
             "今日のミルク",
             data.milk_total_label,
             f"{data.milk_count_label}（Formula 合計）",
-            38.0,
+            42.0,
             False,
         ),
         (
@@ -639,7 +639,7 @@ def _draw_summary(
             "今日のおむつ",
             data.diaper_count_label,
             data.diaper_detail_label,
-            38.0,
+            42.0,
             False,
         ),
         (
@@ -648,7 +648,7 @@ def _draw_summary(
             "室内温湿度",
             f"{data.sensor.temperature_label} / {data.sensor.humidity_label}",
             data.sensor.detail,
-            34.0,
+            38.0,
             data.sensor.is_mock,
         ),
     )
@@ -703,9 +703,9 @@ def _draw_milk_change_card(
     inner_x = x0 + pad_x
     inner_w = (x1 - x0) - 2 * pad_x
 
-    f_title = fonts.bold(18)
-    f_sub = fonts.bold(15)
-    f_main = fonts.bold(32)
+    f_title = fonts.bold(20)
+    f_sub = fonts.bold(17)
+    f_main = fonts.bold(36)
 
     title_y = y0 + round(8 * s)
     draw.text(
@@ -725,7 +725,7 @@ def _draw_milk_change_card(
         anchor="ra",
     )
 
-    main_y = y0 + round(49 * s)
+    main_y = y0 + round(50 * s)
     main_fit = _truncate_text(draw, value, f_main, inner_w)
     draw.text((inner_x, main_y), main_fit, font=f_main, fill=COLOR_BLACK, anchor="lm")
 
@@ -743,8 +743,8 @@ def _draw_sensor_chart(
     """室内温湿度の 12 時間推移グラフ（見出し＋全幅カード）を描画し、下端 Y を返す。"""
     chart = data.sensor_chart
     gap = round(11 * s)
-    f_head_title = fonts.bold(25)
-    f_head_note = fonts.bold(16)
+    f_head_title = fonts.bold(28)
+    f_head_note = fonts.bold(18)
 
     head_base_y = y0 + round(28 * s)
     draw.text(
@@ -764,7 +764,7 @@ def _draw_sensor_chart(
     )
     y = head_base_y + gap
 
-    card_h = round(300 * s)
+    card_h = round(308 * s)
     draw.rounded_rectangle(
         (x0, y, x1, y + card_h),
         radius=round(10 * s),
@@ -781,7 +781,7 @@ def _draw_sensor_chart(
     # 凡例（線種・マーカー・計測器名）
     legend_y = y + round(20 * s)
     cur_x = inner_x
-    f_legend = fonts.bold(15)
+    f_legend = fonts.bold(17)
     for idx, series in enumerate(chart.series):
         color = series_colors[idx % len(series_colors)]
         sample_x0 = cur_x
@@ -807,11 +807,11 @@ def _draw_sensor_chart(
         draw.text((label_x, legend_y), label_fit, font=f_legend, fill=COLOR_BLACK, anchor="lm")
         cur_x = label_x + draw.textlength(label_fit, font=f_legend) + round(20 * s)
 
-    plot_x0 = inner_x + round(58 * s)
+    plot_x0 = inner_x + round(64 * s)
     plot_x1 = x0 + (x1 - x0) - pad_x - round(4 * s)
     plot_w = max(10.0, plot_x1 - plot_x0)
-    f_panel_title = fonts.bold(16)
-    f_axis = fonts.regular(14)
+    f_panel_title = fonts.bold(18)
+    f_axis = fonts.regular(16)
 
     def draw_panel(
         panel_top: float,
@@ -821,7 +821,7 @@ def _draw_sensor_chart(
         show_time_axis: bool,
     ) -> float:
         draw.text((inner_x, panel_top), title, font=f_panel_title, fill=COLOR_DARK, anchor="la")
-        plot_top = panel_top + round(28 * s)
+        plot_top = panel_top + round(30 * s)
         plot_h = round(80 * s)
         plot_bottom = plot_top + plot_h
 
@@ -919,13 +919,13 @@ def _draw_state_box(
         outline=COLOR_BLACK,
         width=max(2, round(3 * s)),
     )
-    f_title = fonts.bold(36)
-    f_body = fonts.regular(21)
+    f_title = fonts.bold(40)
+    f_body = fonts.regular(23)
     max_body_w = min(round(820 * s), (x1 - x0) - round(56 * s))
 
     wrapped_paragraphs = [_wrap_text(draw, body, f_body, max_body_w) for body in bodies]
-    title_h = round(46 * s)
-    line_h = round(30 * s)
+    title_h = round(50 * s)
+    line_h = round(32 * s)
     para_gap = round(14 * s)
 
     total_h = title_h
@@ -982,19 +982,19 @@ def _draw_timeline_row(
     cy = (y0 + y1) / 2.0
 
     # 時刻列（日付＋時刻）
-    time_w = round((152 if dense else 190) * s)
-    f_time = fonts.bold(20 if dense else 25)
+    time_w = round((168 if dense else 208) * s)
+    f_time = fonts.bold(22 if dense else 27)
     if row.sub_time_label:
-        f_sub = fonts.bold(10.5 if dense else 13)
+        f_sub = fonts.bold(11.5 if dense else 14)
         draw.text(
-            (cur_x, y0 + row_h * 0.33),
+            (cur_x, y0 + row_h * 0.32),
             row.time_label,
             font=f_time,
             fill=COLOR_BLACK,
             anchor="lm",
         )
         draw.text(
-            (cur_x, y0 + row_h * 0.75),
+            (cur_x, y0 + row_h * 0.77),
             row.sub_time_label,
             font=f_sub,
             fill=COLOR_TEXT_SUB,
@@ -1008,10 +1008,10 @@ def _draw_timeline_row(
     is_other = row.css_class == "other"
     if is_other:
         badge_w = round((180 if dense else 230) * s)
-        badge_px = 12.0 if dense else 15.0
+        badge_px = 13.0 if dense else 17.0
     else:
         badge_w = round((108 if dense else 126) * s)
-        badge_px = 16.0 if dense else 20.0
+        badge_px = 17.0 if dense else 22.0
 
     badge_h = round((24 if dense else 32) * s)
     by0 = cy - badge_h / 2.0
@@ -1044,11 +1044,11 @@ def _draw_timeline_row(
 
     # 値列
     if is_other:
-        value_w = round((90 if dense else 104) * s)
+        value_w = round((100 if dense else 120) * s)
     else:
-        value_w = round((118 if dense else 142) * s)
+        value_w = round((130 if dense else 164) * s)
     if row.value:
-        f_val = fonts.bold(18 if dense else 23)
+        f_val = fonts.bold(20 if dense else 25)
         val_text = _truncate_text(draw, row.value, f_val, value_w)
         draw.text((cur_x, cy), val_text, font=f_val, fill=COLOR_BLACK, anchor="lm")
     cur_x += value_w + gap
@@ -1056,7 +1056,7 @@ def _draw_timeline_row(
     # メモ列
     memo_w = (x1 - pad_x) - cur_x
     if row.memo and memo_w > 10:
-        f_memo = fonts.regular(15 if dense else 19)
+        f_memo = fonts.regular(16.5 if dense else 21)
         memo_text = _truncate_text(draw, row.memo, f_memo, memo_w)
         draw.text((cur_x, cy), memo_text, font=f_memo, fill=COLOR_DARK, anchor="lm")
 
@@ -1117,8 +1117,8 @@ def render_dashboard_png(
     y += gap
 
     # 5. タイムライン見出し
-    f_head_title = fonts.bold(25)
-    f_head_note = fonts.bold(16)
+    f_head_title = fonts.bold(28)
+    f_head_note = fonts.bold(18)
     head_base_y = y + round(28 * s)
     draw.text(
         (x0 + round(2 * s), head_base_y),
